@@ -325,7 +325,24 @@ async function createRegistration(
   });
 }
 
-async function cancelRegistration(userId: string, regId: string, reason?: string): Promise<{ eventId: string }> {
+/**
+ * 取消报名。
+ *
+ * `opts.bypassCancelWindow`：后台运营取消时不看「免费取消提前量」窗口。
+ *
+ * 为什么要给后台开口子：会员自己取消受窗口限制是对的（否则开场前十分钟才退，
+ * 名额根本补不回去）。但运营接到的往往是电话/微信临时通知，或者现场发现人没来，
+ * 这时卡在「已超过可取消时间」上，运营唯一的出路就是去数据库里手工改状态——
+ * 那等于绕过了状态机、退款单和审计三样东西，账对不上还没痕迹。
+ * 宁可让运营在界面上走完整流程（生成退款单、进审计），也不要逼人去 SQL 里改。
+ * 后台每次越过窗口都会在审计里记 `bypassCancelWindow: true`，事后能查是谁放的。
+ */
+async function cancelRegistration(
+  userId: string,
+  regId: string,
+  reason?: string,
+  opts: { bypassCancelWindow?: boolean } = {},
+): Promise<{ eventId: string }> {
   const [pre] = await pool.execute<RegistrationRow[]>('SELECT * FROM registrations WHERE id = ?', [regId]);
   const preRow = pre[0];
   if (!preRow) throw new AppError(BIZ_CODES.RESOURCE_NOT_FOUND);
@@ -369,7 +386,7 @@ async function cancelRegistration(userId: string, regId: string, reason?: string
         'SELECT start_at FROM event_sessions WHERE id = ?', [reg.session_id],
       );
       const startAt = String(sessRows[0]?.start_at ?? event.start_at);
-      if (!canCancel(snapshot.freeCancelBeforeHours, startAt)) {
+      if (!opts.bypassCancelWindow && !canCancel(snapshot.freeCancelBeforeHours, startAt)) {
         throw new AppError(BIZ_CODES.REFUND_WINDOW_CLOSED);
       }
       const amount = refundAmountOf(Number(reg.fee_cent), snapshot.feeRatio);
@@ -908,14 +925,23 @@ export function mountRegistrations(app: Express): void {
     const row = rows[0];
     if (!row) throw new AppError(BIZ_CODES.RESOURCE_NOT_FOUND);
     if (payload.action === 'CANCEL') {
-      await cancelRegistration(String(row.user_id), req.params.id, payload.reason);
+      // 后台取消不受「免费取消提前量」限制：运营常在临场收到退单通知，
+      // 卡窗口只会逼人去 SQL 里手改状态，绕开状态机/退款单/审计。
+      await cancelRegistration(String(row.user_id), req.params.id, payload.reason, { bypassCancelWindow: true });
     } else {
       assertTransition(REGISTRATION_TRANSITIONS, row.status as RegistrationStatus, 'CHECKED_IN');
       await pool.execute("UPDATE registrations SET status = 'CHECKED_IN' WHERE id = ?", [req.params.id]);
     }
     await auditOf(res)?.({
       action: 'REGISTRATION_STATUS_CHANGE', targetType: 'registration', targetId: req.params.id,
-      before: { status: row.status }, after: { action: payload.action, reason: payload.reason }, actorId: identity.userId,
+      before: { status: row.status },
+      after: {
+        action: payload.action,
+        reason: payload.reason,
+        // 后台取消一律越过取消窗口，留个显式标记，事后可查「谁在窗口外放的」
+        ...(payload.action === 'CANCEL' ? { bypassCancelWindow: true } : {}),
+      },
+      actorId: identity.userId,
     });
     sendOk(res, { id: req.params.id });
   }));
@@ -974,7 +1000,8 @@ export function mountRegistrations(app: Express): void {
         if (!row) throw new AppError(BIZ_CODES.RESOURCE_NOT_FOUND, '报名不存在');
 
         if (payload.action === 'CANCEL') {
-          await cancelRegistration(String(row.user_id), id, payload.reason);
+          // 与单条取消同口径：后台不受取消窗口限制
+          await cancelRegistration(String(row.user_id), id, payload.reason, { bypassCancelWindow: true });
         } else if (payload.action === 'CHECK_IN') {
           assertTransition(REGISTRATION_TRANSITIONS, row.status as RegistrationStatus, 'CHECKED_IN');
           await pool.execute("UPDATE registrations SET status = 'CHECKED_IN' WHERE id = ?", [id]);
@@ -998,7 +1025,14 @@ export function mountRegistrations(app: Express): void {
         await auditOf(res)?.({
           action: 'REGISTRATION_STATUS_CHANGE', targetType: 'registration', targetId: id,
           before: { status: row.status, paymentStatus: row.payment_status },
-          after: { action: payload.action, batch: true, reason: payload.reason }, actorId: identity.userId,
+          after: {
+            action: payload.action,
+            batch: true,
+            reason: payload.reason,
+            // 批量取消同样越过取消窗口，逐条留痕
+            ...(payload.action === 'CANCEL' ? { bypassCancelWindow: true } : {}),
+          },
+          actorId: identity.userId,
         });
         succeeded.push(id);
       } catch (e) {

@@ -180,8 +180,11 @@ async function act(r: RegistrationDto, action: 'CANCEL' | 'CHECK_IN'): Promise<v
       : r.paymentStatus === 'NOT_REQUIRED'
         ? '将生成退款单，审核通过后积分自动回充。'
         : '将生成退款单，该报名为线下支付，审核通过后需线下退款，不回充积分。';
+    // 后台取消不受「免费取消提前量」限制（会员自助取消才受限）：
+    // 运营常在临场收到退单通知，卡窗口只会逼人去数据库手改状态。
+    // 这里明说「不受时间限制」，免得运营以为还要赶在截止前操作。
     try {
-      await ui.confirm(`取消「${personLabel(r.userNickname, r.userWechatId, r.userId)}」在「${r.event?.title ?? '该场次'}」的报名？${refundHint}`);
+      await ui.confirm(`取消「${personLabel(r.userNickname, r.userWechatId, r.userId)}」在「${r.event?.title ?? '该场次'}」的报名？${refundHint}后台取消不受「免费取消截止时间」限制。`);
     } catch { return; }
   }
   try {

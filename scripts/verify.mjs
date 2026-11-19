@@ -2430,4 +2430,22 @@ assert.ok(designer60.includes("'is-locked': b.locked") && designer60.includes('.
 assert.ok(!designer60.includes('lg:w-[336px]'),
   '原来的右侧单列容器必须拆掉，否则三栏之外还挂着一列');
 
-console.log(`VERIFY_OK: 60 组断言通过（角色边界/导入/Mock/三块图区/模特独立建档/时段冲突/枚举对齐/邀请码/多名额/手机号移除/会员授予/图片上传/乱码修复/图片诊断/编辑弹窗回填/调账一步化/重置密码/3001修复/改密与强制改密/退款资金链与协议与限流/投票开放与状态回填/投票解耦与流水与报名展示/海报导出与二维码配置/网站与客服二维码/海报标题配置/前台双 Tab 与截止只读/优惠券/积分化与协议同意/注册隐藏与退款场次与权限日志/手动录入与后台易用性/后台整体优化/下拉选人与默认值与时段名额与导出/赠送积分/报名来源与退款渠道/投票图片灯箱/人工报名门槛/模特身高三围会员可见/场景库/会话延长与无操作提示/列表行内门槛与客户端票数手动刷新/投票直接关联模特与全系统去会员诱导/投票结果缩略图与名额名单弹窗/后台自助改密/场次模特照片取自模特库/海报设计器与版式持久化/双模特各自照片与服装/部署打包路径/工程化与真分页/昵称必显/幂等重放与冲突详情透传/普通用户待支付流程/近期排序与游客信息隐藏/取消后收款拦截与线下退款提示/每场人数比/海报多配色与设计器工作台/场次高度自适应与溢出修复/文字排版与效果与锁定及三栏布局；DDL ${tables.length} 表 / 种子 ${seedTables.length} 表一致；双端能力名对齐`);
+/* ---------- 第 61 组：后台取消不受「免费取消提前量」限制 ---------- */
+const reg61 = read('apps/server/src/modules/registrations.module.ts');
+assert.ok(reg61.includes('bypassCancelWindow?: boolean'),
+  'cancelRegistration 须有开窗口开关：后台取消要被放行，会员自助取消仍要拦');
+assert.ok(reg61.includes('!opts.bypassCancelWindow && !canCancel('),
+  '带开关时不得再走 canCancel 判断，否则运营仍会撞上「已超过可取消时间」');
+assert.ok(reg61.includes('await cancelRegistration(identity.userId, req.params.id, payload.reason);'),
+  '前台自助取消必须保持原样：会员提前量限制是给会员的，不是给运营的');
+assert.ok(reg61.includes('await cancelRegistration(String(row.user_id), req.params.id, payload.reason, { bypassCancelWindow: true });'),
+  '后台单条取消须越过取消窗口');
+assert.ok(reg61.includes('await cancelRegistration(String(row.user_id), id, payload.reason, { bypassCancelWindow: true });'),
+  '后台批量取消须与单条同口径，否则批量里那几条会被跳过');
+assert.equal((reg61.match(/\.\.\.\(payload\.action === 'CANCEL' \? \{ bypassCancelWindow: true \} : \{\}\)/g) ?? []).length, 2,
+  '单条与批量两条审计路径都要记 bypassCancelWindow，事后能查出谁在窗口外放的');
+const adminRegView61 = read('apps/admin/src/views/RegistrationsView.vue');
+assert.ok(adminRegView61.includes('后台取消不受「免费取消截止时间」限制'),
+  '确认弹窗要明说后台不受时间限制，否则运营会以为还得赶截止');
+
+console.log(`VERIFY_OK: 61 组断言通过（角色边界/导入/Mock/三块图区/模特独立建档/时段冲突/枚举对齐/邀请码/多名额/手机号移除/会员授予/图片上传/乱码修复/图片诊断/编辑弹窗回填/调账一步化/重置密码/3001修复/改密与强制改密/退款资金链与协议与限流/投票开放与状态回填/投票解耦与流水与报名展示/海报导出与二维码配置/网站与客服二维码/海报标题配置/前台双 Tab 与截止只读/优惠券/积分化与协议同意/注册隐藏与退款场次与权限日志/手动录入与后台易用性/后台整体优化/下拉选人与默认值与时段名额与导出/赠送积分/报名来源与退款渠道/投票图片灯箱/人工报名门槛/模特身高三围会员可见/场景库/会话延长与无操作提示/列表行内门槛与客户端票数手动刷新/投票直接关联模特与全系统去会员诱导/投票结果缩略图与名额名单弹窗/后台自助改密/场次模特照片取自模特库/海报设计器与版式持久化/双模特各自照片与服装/部署打包路径/工程化与真分页/昵称必显/幂等重放与冲突详情透传/普通用户待支付流程/近期排序与游客信息隐藏/取消后收款拦截与线下退款提示/每场人数比/海报多配色与设计器工作台/场次高度自适应与溢出修复/文字排版与效果与锁定及三栏布局/后台取消不受取消窗口限制；DDL ${tables.length} 表 / 种子 ${seedTables.length} 表一致；双端能力名对齐`);

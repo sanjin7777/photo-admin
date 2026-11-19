@@ -235,6 +235,66 @@ function priceOf(ev: typeof EVENT_PUBLIC, level: MockAccount['level']): number {
 }
 
 /**
+ * 后台取消一条报名（单条 PATCH 与批量 CANCEL 共用）。
+ *
+ * 与真实服务端 `cancelRegistration` 保持同一套分支：
+ * - 已进退款流程或已终态 → 幂等成功（真实端直接 return，这里回 'NOOP' 让批量能记进 skipped）
+ * - 待支付/历史候补 → 直接 CANCELLED，退名额、退券，不产生退款单
+ * - 其余 → REFUND_PENDING + 生成一张 REQUESTED 退款单
+ *
+ * **这里刻意不看 `canCancel` 的免费取消窗口**：运营接电话、现场发现人没来，
+ * 卡在窗口上只能去数据库手改状态，等于绕过状态机、退款单和审计三样东西。
+ * 会员自助那条路（`/registrations/:id/cancel`）仍然受限，两边口径不同是故意的。
+ */
+function mockAdminCancel(r: (typeof REGISTRATIONS)[number], reason?: string): 'NOOP' | 'CANCELLED' | 'REFUND_PENDING' {
+  const settled = ['REFUND_PENDING', 'REFUNDED', 'CANCELLED', 'EXPIRED', 'COMPLETED'];
+  if (settled.includes(r.status)) return 'NOOP';
+  const noMoney = r.status === 'PENDING_PAYMENT' || r.status === 'WAITLISTED';
+  const target = noMoney ? 'CANCELLED' : 'REFUND_PENDING';
+  const now = nowIso();
+  // 代拍不占名额、从不累加 capacity_used，退名额时也不能减（否则会把常规时段的计数减错）
+  const sess = (r as { session?: { capacityUsed?: number; kind?: string } }).session;
+  if (sess && sess.kind !== 'PROXY' && typeof sess.capacityUsed === 'number') {
+    sess.capacityUsed = Math.max(0, sess.capacityUsed - 1);
+  }
+  if (target === 'CANCELLED') {
+    // 钱还没收，不存在「退款待审期间券被挪用」的风险，直接退券
+    const c = MOCK_COUPONS.find((x) => x.usedRegistrationId === r.id && x.status === 'USED');
+    if (c) {
+      c.status = 'UNUSED';
+      c.usedRegistrationId = null;
+      c.usedAt = null;
+    }
+  } else {
+    const acct = ACCOUNTS.find((a) => a.id === r.userId);
+    (REFUNDS as unknown as Array<Record<string, unknown>>).unshift({
+      id: `ref${Date.now()}`,
+      registrationId: r.id,
+      amountCent: r.feeCent,
+      reason: reason ?? null,
+      status: 'REQUESTED',
+      requestedBy: r.userId,
+      requesterWechatId: r.userWechatId ?? acct?.wechatId ?? null,
+      requesterNickname: r.userNickname ?? acct?.nickname ?? null,
+      eventId: r.eventId,
+      eventTitle: r.eventTitle,
+      sessionId: r.sessionId,
+      sessionLabel: r.sessionLabel,
+      sessionStartAt: r.sessionStartAt,
+      sessionEndAt: null,
+      paymentStatus: r.paymentStatus,
+      reviewedBy: null, reviewedAt: null, reviewRemark: null, balanceTxnId: null,
+      settledBy: null, settledAt: null, settleRemark: null,
+      createdAt: now, updatedAt: now,
+    });
+  }
+  (r as { status: string }).status = target;
+  (r as { cancelReason: string | null }).cancelReason = reason ?? null;
+  (r as { updatedAt: string }).updatedAt = now;
+  return target;
+}
+
+/**
  * mock 的时段回避名单（内存态，进程内有效）。
  * 真实服务端落在 session_avoid_rules 表，语义一致：
  * 「某时段不接受某人报名」，且与 owner 取消报名联动撤销。
@@ -928,6 +988,24 @@ export async function mockHandler(req: IncomingMessage, res: ServerResponse): Pr
     json(res, { registrations: created, seats, warnings }, 201);
     return;
   }
+  // 后台单条签到 / 取消（与真实服务端 PATCH /admin/registrations/:id 对齐）
+  const adminRegPatch = /^\/admin\/registrations\/([^/]+)$/.exec(path);
+  if (adminRegPatch && method === 'PATCH') {
+    if (needCap('admin:registration:write')) return;
+    const regId = adminRegPatch[1];
+    const r = REGISTRATIONS.find((x) => x.id === regId);
+    if (!r) { fail(res, BIZ_CODES.RESOURCE_NOT_FOUND); return; }
+    const body = JSON.parse((await readBody(req)) || '{}') as { action?: string; reason?: string };
+    if (body.action === 'CANCEL') {
+      mockAdminCancel(r, body.reason);
+    } else {
+      if (r.status !== 'CONFIRMED') { fail(res, BIZ_CODES.ILLEGAL_TRANSITION); return; }
+      r.status = 'CHECKED_IN';
+      r.updatedAt = nowIso();
+    }
+    json(res, { id: r.id });
+    return;
+  }
   if (path === '/admin/registrations/batch' && method === 'POST') {
     if (needCap('admin:registration:write')) return;
     // 与后端同语义：逐条校验、部分成功。mock 里同样不能整批失败，
@@ -943,6 +1021,10 @@ export async function mockHandler(req: IncomingMessage, res: ServerResponse): Pr
       if (action === 'CHECK_IN') {
         if (r.status !== 'CONFIRMED') { skipped.push({ id, reason: '当前状态不能签到' }); continue; }
         r.status = 'CHECKED_IN';
+      } else if (action === 'CANCEL') {
+        // 与真实服务端同口径：后台取消不受「免费取消提前量」限制（会员自助取消才受限）
+        const st = mockAdminCancel(r);
+        if (st === 'NOOP') { skipped.push({ id, reason: '该报名已取消或已退款' }); continue; }
       } else if (action === 'CONFIRM_PAYMENT') {
         if (r.status !== 'PENDING_PAYMENT' && r.status !== 'CONFIRMED') { skipped.push({ id, reason: '该报名已取消或已退款，不能再确认收款' }); continue; }
         if (r.paymentStatus !== 'UNPAID') { skipped.push({ id, reason: '该报名当前无需确认收款' }); continue; }
