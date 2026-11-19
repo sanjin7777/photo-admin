@@ -51,6 +51,7 @@ import type {
   SessionAvoidRuleDto,
   RegistrationDto,
   RegistrationPage,
+  SessionSwitchOptionsDto,
   SceneDto,
   ScenePage,
   UserDto,
@@ -74,6 +75,7 @@ import type {
   AdminRegistrationBatchResult,
   AdminRegistrationCreatePayload,
   AdminResetPasswordPayload,
+  AdminSessionSwitchPayload,
   AdminUpdateUserPayload,
   BalanceAdjustmentPayload,
   ChangePasswordPayload,
@@ -95,6 +97,7 @@ import type {
   RegistrationCreatePayload,
   SceneUpsertPayload,
   SessionAvoidRuleCreatePayload,
+  SessionSwitchPayload,
   VoteCampaignCreatePayload,
   VoteCampaignPatchPayload,
   VoteCastPayload,
@@ -150,6 +153,15 @@ export function createApiClient(http: HttpClient) {
       detail: (id: string) => http.get<RegistrationDto>(ENDPOINTS.registrations.detail(id)),
       cancel: (id: string, payload: RegistrationCancelPayload) =>
         http.post<RegistrationDto>(ENDPOINTS.registrations.cancel(id), payload),
+      /**
+       * 改时段候选清单：同场次内每个时段能不能挪进去、不能的话为什么。
+       * 打开弹层时拉一次，不要在前端拿 event.sessions 自己判——判据在服务端。
+       */
+      sessionOptions: (id: string) =>
+        http.get<SessionSwitchOptionsDto>(ENDPOINTS.registrations.sessionOptions(id)),
+      /** 同场次内改时段：金额不变、不退款、不换券，只挪名额 */
+      switchSession: (id: string, payload: SessionSwitchPayload) =>
+        http.post<RegistrationDto>(ENDPOINTS.registrations.switchSession(id), payload),
     },
 
     refunds: {
@@ -261,6 +273,12 @@ export function createApiClient(http: HttpClient) {
         /** 非会员线下支付后，运营确认收款 */
         confirmPayment: (id: string) =>
           http.post<RegistrationDto>(ENDPOINTS.admin.confirmPayment(id)),
+        /** 后台代改时间段的候选清单（remainingSwitches 为 null：后台不限次） */
+        sessionOptions: (id: string) =>
+          http.get<SessionSwitchOptionsDto>(ENDPOINTS.admin.registrationSessionOptions(id)),
+        /** 后台代改时间段：必填原因，force 可越过回避名单 */
+        switchSession: (id: string, payload: AdminSessionSwitchPayload) =>
+          http.post<RegistrationDto>(ENDPOINTS.admin.registrationSwitchSession(id), payload),
         /**
          * 现场批量签到 / 批量确认收款。
          * 逐条校验状态机：不合法的那几条进 skipped，不影响其余成功项。

@@ -24,6 +24,9 @@ export const ENDPOINTS = {
     mine: '/registrations/mine',
     detail: (id: string) => `/registrations/${id}`,
     cancel: (id: string) => `/registrations/${id}/cancel`,
+    /** 同场次内改时间段：候选清单（含每项可否改与原因）/ 提交改期 */
+    sessionOptions: (id: string) => `/registrations/${id}/session-options`,
+    switchSession: (id: string) => `/registrations/${id}/switch-session`,
   },
   refunds: {
     mine: '/refunds/mine',
@@ -84,6 +87,9 @@ export const ENDPOINTS = {
     registrationUserOptions: '/admin/registrations/users',
     registration: (id: string) => `/admin/registrations/${id}`,
     confirmPayment: (id: string) => `/admin/registrations/${id}/confirm-payment`,
+    /** 后台代改时间段：候选清单 / 提交（可强制越过回避名单，须填原因） */
+    registrationSessionOptions: (id: string) => `/admin/registrations/${id}/session-options`,
+    registrationSwitchSession: (id: string) => `/admin/registrations/${id}/switch-session`,
     /** 现场批量签到 / 批量确认收款：一次提交多条，逐条校验状态机 */
     registrationBatch: '/admin/registrations/batch',
     /** 时段级回避名单：运营配置「该时段不接受某人报名」 */

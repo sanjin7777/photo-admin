@@ -449,7 +449,60 @@ export interface RegistrationDto extends Timestamps {
   refundPolicySnapshot: RefundPolicy;
   balanceTxnId: Id | null;
   cancelReason: string | null;
+  /**
+   * 已自助/后台更换时间段的累计次数。
+   * 前台用它提示「还可改 N 次」，后台用它识别反复改期的人。
+   */
+  sessionSwitchCount: number;
+  /** 上一次所在的时段 id（只留最近一次，够回答「他从哪挪来的」） */
+  prevSessionId: Id | null;
+  /** 最近一次改时段的时间；从未改过为 null */
+  sessionSwitchedAt: ISODateTime | null;
   event: EventDto | null;
+}
+
+/**
+ * 改时段候选项：同场次内的一个时段，附「这条报名能不能挪进去」的判定。
+ *
+ * 为什么不复用 EventAvailabilityDto.sessionChecks：那个按**新报名**口径算，
+ * 含价格档位、余额、报名窗口、会员门槛。改时段的金额早就定了、钱早就收了，
+ * 用新报名口径会把「余额不够再报一次」误判成不能改期，也会把已过报名截止
+ * 但还没开演的场次一律判死。两者判据不同，必须各算一份。
+ */
+export interface SessionSwitchOptionDto {
+  sessionId: Id;
+  label: string;
+  startAt: ISODateTime;
+  endAt: ISODateTime;
+  /** PROXY = 代拍，与常规时段不可互改 */
+  kind: 'NORMAL' | 'PROXY';
+  status: EventSessionDto['status'];
+  capacity: number;
+  capacityUsed: number;
+  /** 剩余名额；代拍不限人数，回 null 而不是一个假数字 */
+  remaining: number | null;
+  /** 这条报名当前就在这个时段（列表里要标「当前」且不可点） */
+  isCurrent: boolean;
+  canSwitch: boolean;
+  /** 不可改时的业务码；可改时为 null */
+  reasonCode: number | null;
+  /**
+   * 不可改的中文原因，直接展示给用户/运营。
+   * 服务端给文案而不是让两端各写一份 switch(reasonCode)：
+   * 同一个码在自助与后台语义不同（如回避名单后台可强制），文案必须由判定方给。
+   */
+  reason: string | null;
+}
+
+/** 一条报名的改时段候选清单 */
+export interface SessionSwitchOptionsDto {
+  registrationId: Id;
+  eventId: Id;
+  eventTitle: string | null;
+  currentSessionId: Id | null;
+  /** 自助剩余可改次数；后台调用时为 null（后台不限次） */
+  remainingSwitches: number | null;
+  options: SessionSwitchOptionDto[];
 }
 
 export type RegistrationPage = Paginated<RegistrationDto>;

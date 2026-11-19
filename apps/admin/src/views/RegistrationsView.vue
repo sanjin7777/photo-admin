@@ -7,7 +7,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import type {
   AdminCouponDto, AdminManualSettleMode, AdminRegistrationLookupDto, AdminUserOptionDto,
-  EventDto, MemberLevel, RegistrationDto, SessionAvoidRuleDto,
+  EventDto, MemberLevel, RegistrationDto, SessionAvoidRuleDto, SessionSwitchOptionsDto,
 } from '@photo/shared';
 import {
   ADMIN_MANUAL_SETTLE_META, adminRegistrationCreateSchema, couponDiscountOf,
@@ -204,6 +204,76 @@ async function confirmPay(r: RegistrationDto): Promise<void> {
     await load();
   } catch {
     // 统一错误提示
+  }
+}
+
+/* ---------------- 同场次内更换时间段（后台代改） ----------------
+ * 会员打电话说「我上午来不了，能挪到下午吗」，以前只能取消 → 退款 → 重新录入，
+ * 三笔操作三次对账。同场次价格一样（价格按场次定，不按时间段定），所以改期不涉及钱。
+ *
+ * 与自助的差别只有两条：后台不限次数、不受「免费取消提前量」限制（运营接电话时人往往就在临场）。
+ * 但**容量、跨场次、状态、时段类型这四条后台也过不去**——它们防的是超卖与错账，不是防会员。
+ * force 只放开回避名单与时间冲突这两条「运营可以替会员做决定」的规则。
+ */
+const switchOpen = ref(false);
+const switchLoading = ref(false);
+const switchSaving = ref(false);
+const switchRow = ref<RegistrationDto | null>(null);
+const switchData = ref<SessionSwitchOptionsDto | null>(null);
+const switchPick = ref('');
+const switchReason = ref('');
+const switchForce = ref(false);
+
+// 与自助同口径：只有「名额还活着、人还没到场」的两种状态能改期
+const canSwitchSession = (r: RegistrationDto) =>
+  (r.status === 'CONFIRMED' || r.status === 'PENDING_PAYMENT') && !!r.sessionId;
+
+async function loadSwitchOptions(): Promise<void> {
+  const r = switchRow.value;
+  if (!r) return;
+  switchLoading.value = true;
+  try {
+    switchData.value = await api.admin.registrations.sessionOptions(r.id);
+  } catch {
+    switchOpen.value = false;
+  } finally {
+    switchLoading.value = false;
+  }
+}
+
+async function openSwitch(r: RegistrationDto): Promise<void> {
+  switchRow.value = r;
+  switchData.value = null;
+  switchPick.value = '';
+  switchReason.value = '';
+  switchForce.value = false;
+  switchOpen.value = true;
+  await loadSwitchOptions();
+}
+
+async function submitSwitch(): Promise<void> {
+  const r = switchRow.value;
+  if (!r || !switchPick.value) return;
+  if (switchReason.value.trim().length < 2) {
+    ui.notify('请填写操作原因（至少 2 字），便于事后追溯', 'warning');
+    return;
+  }
+  switchSaving.value = true;
+  try {
+    await api.admin.registrations.switchSession(r.id, {
+      sessionId: switchPick.value,
+      reason: switchReason.value.trim(),
+      force: switchForce.value,
+    });
+    ui.notify('已更换时间段', 'success');
+    switchOpen.value = false;
+    await load();
+  } catch {
+    // 统一错误提示；名额可能刚被别人占掉，重新拉一次候选
+    await loadSwitchOptions();
+    switchPick.value = '';
+  } finally {
+    switchSaving.value = false;
   }
 }
 
@@ -805,6 +875,8 @@ async function exportCsv(): Promise<void> {
             <td class="whitespace-nowrap px-3 py-2.5 text-slate-600">
               {{ r.sessionLabel ?? r.session?.label ?? '—' }}
               <p class="text-xs text-slate-500">{{ shortTime(r.sessionStartAt ?? r.session?.startAt) }}</p>
+              <!-- 改期次数要露出来：会员说「我没改过」时，运营得能当场对上 -->
+              <p v-if="r.sessionSwitchCount" class="text-xs text-amber-600">已改期 {{ r.sessionSwitchCount }} 次</p>
             </td>
             <td class="whitespace-nowrap px-3 py-2.5">
               <span class="rounded-full px-2 py-0.5 text-xs" :class="metaOf(REGISTRATION_STATUS, r.status).cls">
@@ -827,8 +899,9 @@ async function exportCsv(): Promise<void> {
             <td class="px-3 py-2.5 text-right whitespace-nowrap">
               <el-button v-if="canConfirmPay(r)" size="small" type="primary" @click="confirmPay(r)">确认收款</el-button>
               <el-button v-if="canCheckIn(r)" size="small" @click="act(r, 'CHECK_IN')">签到</el-button>
+              <el-button v-if="canSwitchSession(r)" size="small" text @click="openSwitch(r)">改时段</el-button>
               <el-button v-if="canCancel(r)" size="small" text type="danger" @click="act(r, 'CANCEL')">取消</el-button>
-              <span v-if="!canConfirmPay(r) && !canCheckIn(r) && !canCancel(r)"
+              <span v-if="!canConfirmPay(r) && !canCheckIn(r) && !canCancel(r) && !canSwitchSession(r)"
                 class="text-xs text-slate-300">—</span>
             </td>
           </tr>
@@ -869,6 +942,7 @@ async function exportCsv(): Promise<void> {
           <div class="mt-2 flex flex-wrap gap-2">
             <el-button v-if="canConfirmPay(r)" size="small" type="primary" @click="confirmPay(r)">确认收款</el-button>
             <el-button v-if="canCheckIn(r)" size="small" @click="act(r, 'CHECK_IN')">签到</el-button>
+            <el-button v-if="canSwitchSession(r)" size="small" text @click="openSwitch(r)">改时段</el-button>
             <el-button v-if="canCancel(r)" size="small" text type="danger" @click="act(r, 'CANCEL')">取消</el-button>
           </div>
         </div>
@@ -886,6 +960,57 @@ async function exportCsv(): Promise<void> {
       @change="(p) => goPageTo(p)"
       @size-change="(s) => changePageSize(s)"
     />
+
+    <!-- 更换时间段弹窗：同场次内挪名额，不涉及钱 -->
+    <el-dialog v-model="switchOpen" title="更换时间段" width="min(600px, 94vw)" top="6vh" destroy-on-close>
+      <div class="max-h-[64vh] space-y-3 overflow-y-auto pr-1">
+        <el-alert type="info" :closable="false"
+          title="仅限同一场次内更换时间段：同场次价格一致，费用与收款状态不变，不产生退款单。后台不受「免费取消提前量」与自助次数限制，但目标时段满员时同样不能改。" />
+
+        <div class="rounded-lg border border-slate-200 p-3 text-xs">
+          <p class="font-medium text-slate-900">{{ switchRow ? personLabel(switchRow.userNickname, switchRow.userWechatId, switchRow.userId) : '' }}</p>
+          <p class="mt-1 text-slate-500">
+            {{ switchData?.eventTitle ?? switchRow?.eventTitle ?? '' }} · 报名 #{{ switchRow?.id }}
+          </p>
+          <p class="mt-1 text-slate-500">
+            当前：{{ switchRow?.sessionLabel ?? switchRow?.session?.label ?? '—' }}
+            · {{ shortTime(switchRow?.sessionStartAt ?? switchRow?.session?.startAt) }}
+            <span v-if="switchRow?.sessionSwitchCount" class="ml-2 text-amber-600">已改期 {{ switchRow.sessionSwitchCount }} 次</span>
+          </p>
+        </div>
+
+        <div v-if="switchLoading" class="h-20 animate-pulse rounded-lg bg-slate-100" />
+        <template v-else>
+          <el-form label-width="96px" label-position="left">
+            <el-form-item label="改为" required>
+              <el-select v-model="switchPick" placeholder="请选择目标时间段" class="!w-full">
+                <el-option v-for="o in switchData?.options ?? []" :key="o.sessionId"
+                  :label="`${o.label} · ${shortTime(o.startAt)}${o.isCurrent ? '（当前）' : ''}${!o.canSwitch && !o.isCurrent ? ` · ${o.reason ?? '不可选'}` : o.remaining === null ? ' · 不限人数' : ` · 余 ${o.remaining}`}`"
+                  :value="o.sessionId" :disabled="!o.canSwitch" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="操作原因" required>
+              <el-input v-model="switchReason" type="textarea" :rows="2" maxlength="200" show-word-limit
+                placeholder="例如：会员来电要求改到下午场" />
+            </el-form-item>
+            <el-form-item label="强制放行">
+              <el-switch v-model="switchForce" />
+              <span class="ml-3 text-xs text-slate-500">仅放开回避名单与时间冲突；容量与状态仍会拦截</span>
+            </el-form-item>
+          </el-form>
+
+          <p v-if="!switchData?.options.length" class="rounded-lg bg-slate-50 px-3 py-3 text-xs text-slate-500">
+            本场次没有其它时间段，无法更换。
+          </p>
+        </template>
+      </div>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <el-button @click="switchOpen = false">取消</el-button>
+          <el-button type="primary" :loading="switchSaving" :disabled="!switchPick || switchLoading" @click="submitSwitch">确认更换</el-button>
+        </div>
+      </template>
+    </el-dialog>
 
     <!-- 回避名单弹窗：时段级，只有运营能配 -->
     <el-dialog v-model="avoidOpen" title="时段回避名单" width="min(640px, 94vw)" top="6vh" destroy-on-close>

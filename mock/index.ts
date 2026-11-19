@@ -10,6 +10,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
 import { capabilitiesFor } from '../packages/shared/src/capabilities';
+import { MAX_SESSION_SWITCH_SELF } from '../packages/shared/src/constants';
 import { BIZ_CODES } from '../packages/shared/src/errors';
 import { couponDiscountOf } from '../packages/shared/src/schemas/coupon';
 import { LEGAL_VERSION } from '../packages/shared/src/legal';
@@ -292,6 +293,148 @@ function mockAdminCancel(r: (typeof REGISTRATIONS)[number], reason?: string): 'N
   (r as { cancelReason: string | null }).cancelReason = reason ?? null;
   (r as { updatedAt: string }).updatedAt = now;
   return target;
+}
+
+/**
+ * 同场次内更换时间段（mock 版），与真实服务端 `decideSessionSwitch` 同一套判断顺序。
+ *
+ * 为什么这件事不需要动钱：价格按**场次**定（event_prices 唯一键是 event_id + level），
+ * 不按时间段定，所以同场次换时段金额必然不变，不生成退款单、不动账本、不退券。
+ *
+ * 判断顺序刻意与真实端一致：跨场次 → 状态/原地/类型 → 时段开放 → 容量 → 回避 → 冲突 → 次数。
+ * 容量放在回避与冲突之前，是因为满员最常见、也最没有争议。
+ */
+function mockSessionSwitchCheck(
+  r: (typeof REGISTRATIONS)[number],
+  targetSessionId: string,
+  opts: { admin?: boolean; force?: boolean } = {},
+): { ok: true; target: (typeof EVENT_PUBLIC)['sessions'][number] }
+  | { ok: false; code: number; message: string } {
+  const ev = r.event as typeof EVENT_PUBLIC;
+  const target = (ev.sessions as Array<(typeof EVENT_PUBLIC)['sessions'][number]>)
+    .find((s) => s.id === targetSessionId);
+  // 目标时段必须属于同一场次：找不到就是跨场次（也覆盖了「时段被删」）
+  if (!target) {
+    return { ok: false, code: BIZ_CODES.SESSION_SWITCH_CROSS_EVENT, message: '只能在同一场次内更换时间段，换场次请先取消再重新报名' };
+  }
+  const cur = r.session as { id?: string; kind?: string; startAt?: string };
+  if (r.status !== 'PENDING_PAYMENT' && r.status !== 'CONFIRMED') {
+    return { ok: false, code: BIZ_CODES.SESSION_SWITCH_NOT_ALLOWED, message: '该报名当前不支持更换时间段' };
+  }
+  if (String(target.id) === String(cur.id)) {
+    return { ok: false, code: BIZ_CODES.SESSION_SWITCH_NOT_ALLOWED, message: '该报名已在这个时间段' };
+  }
+  // 常规时段与代拍时段不能互改：代拍不占人数、价格口径也不同
+  const curKind = cur.kind === 'PROXY' ? 'PROXY' : 'NORMAL';
+  const tgtKind = (target as { kind?: string }).kind === 'PROXY' ? 'PROXY' : 'NORMAL';
+  if (curKind !== tgtKind) {
+    return { ok: false, code: BIZ_CODES.SESSION_SWITCH_NOT_ALLOWED, message: '常规时段与代拍时段不能互相更换' };
+  }
+  if (target.status !== 'OPEN' || Date.parse(target.startAt) <= Date.now()) {
+    return { ok: false, code: BIZ_CODES.EVENT_NOT_OPEN, message: '当前不在报名时间内' };
+  }
+  // 代拍不占人数，容量对它无意义
+  if (tgtKind !== 'PROXY' && target.capacityUsed >= target.capacity) {
+    return { ok: false, code: BIZ_CODES.EVENT_FULL, message: '名额已满' };
+  }
+  const force = opts.admin === true && opts.force === true;
+  if (!force && MOCK_AVOID_RULES.some(
+    (x) => !x.revokedAt && x.sessionId === String(target.id) && x.blockedUserId === r.userId,
+  )) {
+    return { ok: false, code: BIZ_CODES.SESSION_RESTRICTED, message: '该时段暂不可选，请选择其他时段' };
+  }
+  if (!force) {
+    // 排除自己：正在移动的这条报名不能跟自己撞车
+    const conflict = REGISTRATIONS.some((x) => x.id !== r.id
+      && x.userId === r.userId
+      && (x.status === 'PENDING_PAYMENT' || x.status === 'CONFIRMED' || x.status === 'CHECKED_IN')
+      && (x.session as { kind?: string }).kind !== 'PROXY'
+      && Date.parse(x.session.startAt) < Date.parse(target.endAt)
+      && Date.parse(x.session.endAt) > Date.parse(target.startAt));
+    if (conflict) {
+      return { ok: false, code: BIZ_CODES.SCHEDULE_CONFLICT, message: '该时段与你已报名的场次时间冲突' };
+    }
+  }
+  // 自助限次、后台不限次（后台是运营替会员操作，卡次数只会逼人去数据库手改）
+  const used = Number((r as { sessionSwitchCount?: number }).sessionSwitchCount ?? 0);
+  if (!opts.admin && used >= MAX_SESSION_SWITCH_SELF) {
+    return { ok: false, code: BIZ_CODES.SESSION_SWITCH_LIMIT, message: '更换时间段次数已用完，如需调整请联系客服' };
+  }
+  return { ok: true, target };
+}
+
+/** 把一条报名挪到目标时段：先占新位再放旧位，顺序不能反（反了会出现空窗白丢名额） */
+function mockApplySessionSwitch(
+  r: (typeof REGISTRATIONS)[number],
+  target: (typeof EVENT_PUBLIC)['sessions'][number],
+): void {
+  const cur = r.session as { id?: string; kind?: string; capacityUsed?: number };
+  const tgt = target as { capacityUsed: number; kind?: string };
+  if (tgt.kind !== 'PROXY') tgt.capacityUsed += 1;
+  if (cur.kind !== 'PROXY' && typeof cur.capacityUsed === 'number') {
+    cur.capacityUsed = Math.max(0, cur.capacityUsed - 1);
+  }
+  const now = nowIso();
+  Object.assign(r, {
+    sessionId: target.id,
+    session: target,
+    sessionLabel: target.label,
+    sessionStartAt: target.startAt,
+    prevSessionId: cur.id ?? null,
+    sessionSwitchedAt: now,
+    sessionSwitchCount: Number((r as { sessionSwitchCount?: number }).sessionSwitchCount ?? 0) + 1,
+    updatedAt: now,
+  });
+  // 人已经不在旧时段了，他设在该时段的回避规则继续挂着只会误拦别人
+  for (const rule of MOCK_AVOID_RULES) {
+    if (!rule.revokedAt && rule.sessionId === String(cur.id) && rule.ownerUserId === r.userId) {
+      rule.revokedAt = now;
+    }
+  }
+}
+
+/**
+ * 候选时段列表（只读快照，不加锁）：真实端也是这个口径——用户犹豫的几秒里名额本来就会变，
+ * 一致性由提交时的条件更新保证，所以这里不必模拟锁。
+ */
+function mockSessionOptionsOf(
+  r: (typeof REGISTRATIONS)[number],
+  opts: { admin?: boolean } = {},
+): Record<string, unknown> {
+  const ev = r.event as typeof EVENT_PUBLIC;
+  const cur = r.session as { id?: string };
+  const used = Number((r as { sessionSwitchCount?: number }).sessionSwitchCount ?? 0);
+  const options = (ev.sessions as Array<(typeof EVENT_PUBLIC)['sessions'][number]>).map((s) => {
+    const isCurrent = String(s.id) === String(cur.id);
+    const kind = (s as { kind?: string }).kind === 'PROXY' ? 'PROXY' : 'NORMAL';
+    // 原地不动的项直接标「当前」，不再跑一遍判断（否则会得到「已在这个时间段」的误导文案）
+    const check = isCurrent
+      ? { ok: false as const, code: BIZ_CODES.SESSION_SWITCH_NOT_ALLOWED, message: '当前时段' }
+      : mockSessionSwitchCheck(r, String(s.id), { admin: opts.admin });
+    return {
+      sessionId: String(s.id),
+      label: s.label,
+      startAt: s.startAt,
+      endAt: s.endAt,
+      kind,
+      status: s.status,
+      capacity: s.capacity,
+      capacityUsed: s.capacityUsed,
+      remaining: kind === 'PROXY' ? null : Math.max(0, s.capacity - s.capacityUsed),
+      isCurrent,
+      canSwitch: isCurrent ? false : check.ok,
+      reasonCode: isCurrent ? null : (check.ok ? null : check.code),
+      reason: isCurrent ? null : (check.ok ? null : check.message),
+    };
+  });
+  return {
+    registrationId: r.id,
+    eventId: r.eventId,
+    eventTitle: ev.title,
+    currentSessionId: cur.id ?? null,
+    remainingSwitches: opts.admin ? null : Math.max(0, MAX_SESSION_SWITCH_SELF - used),
+    options,
+  };
 }
 
 /**
@@ -652,6 +795,28 @@ export async function mockHandler(req: IncomingMessage, res: ServerResponse): Pr
     return;
   }
 
+  /* ---------------- 同场次内更换时间段 ---------------- */
+  const pubSwitchOptions = /^\/registrations\/([^/]+)\/session-options$/.exec(path);
+  if (pubSwitchOptions && method === 'GET') {
+    if (needAuth()) return;
+    const r = REGISTRATIONS.find((x) => x.id === pubSwitchOptions[1] && x.userId === acc!.id);
+    if (!r) { fail(res, BIZ_CODES.RESOURCE_NOT_FOUND); return; }
+    json(res, mockSessionOptionsOf(r));
+    return;
+  }
+  const pubSwitch = /^\/registrations\/([^/]+)\/switch-session$/.exec(path);
+  if (pubSwitch && method === 'POST') {
+    if (needAuth()) return;
+    const r = REGISTRATIONS.find((x) => x.id === pubSwitch[1] && x.userId === acc!.id);
+    if (!r) { fail(res, BIZ_CODES.RESOURCE_NOT_FOUND); return; }
+    const body = JSON.parse((await readBody(req)) || '{}') as { sessionId?: string };
+    const check = mockSessionSwitchCheck(r, String(body.sessionId ?? ''));
+    if (!check.ok) { fail(res, check.code, check.message, 409); return; }
+    mockApplySessionSwitch(r, check.target);
+    json(res, { ...r, event: publicEventOf(r.event as typeof EVENT_PUBLIC, acc) });
+    return;
+  }
+
   /* ---------------- 余额与会员 ---------------- */
   if (path === '/balance') {
     if (needAuth()) return;
@@ -1004,6 +1169,31 @@ export async function mockHandler(req: IncomingMessage, res: ServerResponse): Pr
       r.updatedAt = nowIso();
     }
     json(res, { id: r.id });
+    return;
+  }
+  // 后台改时段：候选列表 + 提交（与真实服务端 /admin/registrations/:id/session-options|switch-session 对齐）
+  const adminSwitchOptions = /^\/admin\/registrations\/([^/]+)\/session-options$/.exec(path);
+  if (adminSwitchOptions && method === 'GET') {
+    if (needCap('admin:registration:write')) return;
+    const r = REGISTRATIONS.find((x) => x.id === adminSwitchOptions[1]);
+    if (!r) { fail(res, BIZ_CODES.RESOURCE_NOT_FOUND); return; }
+    json(res, mockSessionOptionsOf(r, { admin: true }));
+    return;
+  }
+  const adminSwitch = /^\/admin\/registrations\/([^/]+)\/switch-session$/.exec(path);
+  if (adminSwitch && method === 'POST') {
+    if (needCap('admin:registration:write')) return;
+    const r = REGISTRATIONS.find((x) => x.id === adminSwitch[1]);
+    if (!r) { fail(res, BIZ_CODES.RESOURCE_NOT_FOUND); return; }
+    const body = JSON.parse((await readBody(req)) || '{}') as { sessionId?: string; reason?: string; force?: boolean };
+    if (String(body.reason ?? '').trim().length < 2) {
+      fail(res, BIZ_CODES.INVALID_PARAM, '请填写操作原因');
+      return;
+    }
+    const check = mockSessionSwitchCheck(r, String(body.sessionId ?? ''), { admin: true, force: body.force === true });
+    if (!check.ok) { fail(res, check.code, check.message, 409); return; }
+    mockApplySessionSwitch(r, check.target);
+    json(res, { id: r.id, sessionId: r.sessionId });
     return;
   }
   if (path === '/admin/registrations/batch' && method === 'POST') {

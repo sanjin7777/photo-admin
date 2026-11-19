@@ -72,6 +72,15 @@ export const BIZ_CODES = {
    * 文案刻意中性：不提示「被某人排除」，避免造成会员之间的直接冲突。
    */
   SESSION_RESTRICTED: 4025,
+  /**
+   * 改时段只允许在同一场次内。跨场次改时段等于「换一场活动」，
+   * 价格档位、模特、回避名单全都不同，必须走「取消 + 重新报名」，不能悄悄平移。
+   */
+  SESSION_SWITCH_CROSS_EVENT: 4026,
+  /** 该报名当前状态 / 时段类型不允许改时段（已签到、已退款、代拍与常规互换等） */
+  SESSION_SWITCH_NOT_ALLOWED: 4027,
+  /** 自助改时段次数已达上限（防止反复占位挤掉别人） */
+  SESSION_SWITCH_LIMIT: 4028,
 
   // 5xxx 服务
   INTERNAL_ERROR: 5001,
@@ -119,6 +128,9 @@ export const BIZ_CODE_MESSAGES: Readonly<Record<number, string>> = {
   [BIZ_CODES.REGISTRATION_LEVEL_GATE]: '当前报名尚未开放到你的会员等级',
   // 中性文案：让被拦截的人换个时段就行，不要暴露「被谁排除」
   [BIZ_CODES.SESSION_RESTRICTED]: '该时段暂不可选，请选择其他时段',
+  [BIZ_CODES.SESSION_SWITCH_CROSS_EVENT]: '只能在同一场次内更换时间段，换场次请先取消再重新报名',
+  [BIZ_CODES.SESSION_SWITCH_NOT_ALLOWED]: '该报名当前不支持更换时间段',
+  [BIZ_CODES.SESSION_SWITCH_LIMIT]: '更换时间段次数已用完，如需调整请联系客服',
   [BIZ_CODES.LEDGER_MISMATCH]: '账本对账异常，操作已冻结',
   [BIZ_CODES.CAPACITY_BELOW_USED]: '容量不能小于已报名人数',
   [BIZ_CODES.INTERNAL_ERROR]: '服务异常',

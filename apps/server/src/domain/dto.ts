@@ -57,6 +57,10 @@ export interface RegistrationRow extends RowDataPacket {
   original_fee_cent: string; discount_cent: string; coupon_id: string | null;
   refund_policy_snapshot: RefundPolicy; balance_txn_id: string | null;
   cancel_reason: string | null; created_at: string; updated_at: string;
+  /** 改期留痕三列（032）；旧数据 / 未 select 时由 mapper 兜底 0 / null */
+  session_switch_count?: number | null;
+  prev_session_id?: string | null;
+  session_switched_at?: string | null;
   /** 后台列表 join users 回填 */
   user_wechat_id?: string | null;
   /** 后台列表 join users 回填的昵称（与微信号一起展示，光有账号串认不出人） */
@@ -234,7 +238,12 @@ export function registrationDtoOf(
     couponTitle: r.coupon_title ?? null,
     refundPolicySnapshot: r.refund_policy_snapshot,
     balanceTxnId: r.balance_txn_id ? String(r.balance_txn_id) : null,
-    cancelReason: r.cancel_reason, event, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at),
+    cancelReason: r.cancel_reason,
+    // 改期留痕：旧数据没有这三列，兜底成「从未改过」而不是 undefined
+    sessionSwitchCount: Number(r.session_switch_count ?? 0),
+    prevSessionId: r.prev_session_id ? String(r.prev_session_id) : null,
+    sessionSwitchedAt: r.session_switched_at ? iso(r.session_switched_at) : null,
+    event, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at),
   };
 }
 

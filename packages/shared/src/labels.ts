@@ -94,6 +94,8 @@ export const STATUS_LABELS: Readonly<Record<string, string>> = {
   REFUND_REVIEW: '退款审核',
   REFUND_SETTLE: '线下退款完成',
   REGISTRATION_STATUS_CHANGE: '报名状态变更',
+  REGISTRATION_MANUAL_CREATE: '后台录入报名',
+  REGISTRATION_SESSION_SWITCH: '更换时间段',
   EVENT_STATUS_CHANGE: '场次状态变更',
   VOTE_CONFIG_CHANGE: '投票配置变更',
   VOTE_RESULT_PUBLISH: '投票结果发布',

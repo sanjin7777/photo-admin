@@ -18,12 +18,14 @@ import {
   AppError,
   BIZ_CODES,
   IDEMPOTENCY_KEY_HEADER,
+  MAX_SESSION_SWITCH_SELF,
   REGISTRATION_TRANSITIONS,
   adminRegistrationActionSchema,
   adminRegistrationBatchSchema,
   adminRegistrationCreateSchema,
   adminRegistrationListQuerySchema,
   adminRegistrationLookupQuerySchema,
+  adminSessionSwitchSchema,
   adminUserOptionsQuerySchema,
   assertTransition,
   couponDiscountOf,
@@ -31,12 +33,14 @@ import {
   registrationCancelSchema,
   registrationCreateSchema,
   satisfiesVisibility,
+  sessionSwitchSchema,
   type AdminRegistrationActionPayload,
   type AdminRegistrationBatchPayload,
   type AdminRegistrationBatchResult,
   type AdminRegistrationCreatePayload,
   type AdminRegistrationListQuery,
   type AdminRegistrationLookupQuery,
+  type AdminSessionSwitchPayload,
   type AdminUserOptionsQueryInput,
   type MemberLevel,
   type RegistrationCancelPayload,
@@ -45,6 +49,9 @@ import {
   type RegistrationBatchDto,
   type RegistrationDto,
   type RegistrationStatus,
+  type SessionSwitchOptionDto,
+  type SessionSwitchOptionsDto,
+  type SessionSwitchPayload,
 } from '@photo/shared';
 import { pool, withTransaction } from '../db/pool';
 import { effectiveLevel } from '../db/identity';
@@ -61,7 +68,7 @@ import {
 } from '../domain/dto';
 import { applyLedgerEntry } from '../domain/ledger';
 import { releaseCouponOf } from './coupons.module';
-import { canCancel, decideRegistration, pickPrice, refundAmountOf } from '../domain/policy';
+import { canCancel, decideRegistration, decideSessionSwitch, pickPrice, refundAmountOf } from '../domain/policy';
 import { fromSqlDateTime, localDayRangeUtc, toSqlDateTime } from '../utils/datetime';
 import { sendOk } from '../utils/response';
 
@@ -71,6 +78,8 @@ const isMember = (level: MemberLevel): boolean => level === 'VIP' || level === '
 interface SessionRow extends RowDataPacket {
   id: string; event_id: string; label: string; start_at: string; end_at: string;
   capacity: number; capacity_used: number; status: string; sort_no: number;
+  /** 002 之后加的列；老查询没 select 到时按 NORMAL 兜底，故声明为可选 */
+  kind?: string;
 }
 
 /** 同一账号在同一场次的累计活跃名额上限，防止批量报名刷占名额 */
@@ -423,6 +432,243 @@ async function cancelRegistration(
 }
 
 /**
+ * 同场次内更换时间段（改期）。
+ *
+ * 为什么这件事能做得很轻：`event_prices` 的唯一键是 uk_event_level(event_id, level)——
+ * **价格按场次定，不按时间段定**。同场次内换时段金额必然不变，于是
+ * 不动账本、不生成退款单、不用退券重发，本质就是「换个 session_id + 挪一个名额」。
+ * 用户此前只能「取消 → 等退款 → 重新报名」，非会员要走两笔线下收退款，运营也嫌烦。
+ *
+ * 加锁顺序沿用 events → event_sessions → registrations（本函数不碰 balance_accounts）。
+ *
+ * **先占新位、再放旧位**，顺序不能反：反过来会出现「旧位已放、新位没抢到」的空窗，
+ * 那一刻别人能抢进来，用户白丢一个名额且报名还挂在旧时段上。
+ *
+ * 两档口径（判定全在 domain/policy.ts 的 decideSessionSwitch 里，此处只负责取事实）：
+ * - 自助：受改期次数上限 MAX_SESSION_SWITCH_SELF 与免费取消窗口约束。
+ *   改期本质是退掉旧位，若旧时段已过免费取消截止还允许改，就成了绕过取消窗口的后门。
+ * - 后台：不限次、不看取消窗口（现场调度），但容量/场次归属/报名状态/时段类型四条同样不能越过。
+ *   force 额外越过回避名单，与后台手动录入同口径。
+ *
+ * 归属校验刻意放在函数外由调用方做：后台代改时 userId 传的是**报名人**而不是操作人，
+ * 在这里比对会把后台代改一律判成越权。
+ */
+async function switchRegistrationSession(
+  regId: string,
+  ownerUserId: string,
+  targetSessionId: string,
+  opts: { admin?: boolean; force?: boolean } = {},
+): Promise<{ eventId: string; fromSessionId: string | null; toSessionId: string; fromLabel: string | null; toLabel: string }> {
+  const admin = opts.admin === true;
+  const force = admin && opts.force === true;
+
+  const [pre] = await pool.execute<RegistrationRow[]>('SELECT * FROM registrations WHERE id = ?', [regId]);
+  const preRow = pre[0];
+  if (!preRow) throw new AppError(BIZ_CODES.RESOURCE_NOT_FOUND);
+  const eventId = String(preRow.event_id);
+
+  return withTransaction(async (conn) => {
+    const [eventRows] = await conn.execute<EventRow[]>('SELECT * FROM events WHERE id = ? FOR UPDATE', [eventId]);
+    const event = eventRows[0];
+    if (!event) throw new AppError(BIZ_CODES.RESOURCE_NOT_FOUND);
+
+    // 目标时段必须属于同一场次：跨场次改期等于换商品，价格/政策/券都可能不同
+    const [targetRows] = await conn.execute<SessionRow[]>(
+      'SELECT * FROM event_sessions WHERE id = ? AND event_id = ? FOR UPDATE',
+      [targetSessionId, eventId],
+    );
+    const target = targetRows[0];
+    if (!target) throw new AppError(BIZ_CODES.SESSION_SWITCH_CROSS_EVENT);
+
+    const [regRows] = await conn.execute<RegistrationRow[]>('SELECT * FROM registrations WHERE id = ? FOR UPDATE', [regId]);
+    const reg = regRows[0];
+    if (!reg) throw new AppError(BIZ_CODES.RESOURCE_NOT_FOUND);
+
+    const fromId = reg.session_id ? String(reg.session_id) : null;
+    let from: SessionRow | undefined;
+    if (fromId) {
+      // 旧时段也锁：放名额时要改它的 capacity_used，不锁会和别人的报名互相覆盖
+      const [fromRows] = await conn.execute<SessionRow[]>('SELECT * FROM event_sessions WHERE id = ? FOR UPDATE', [fromId]);
+      from = fromRows[0];
+    }
+
+    // 回避名单：目标时段里有人把这位报名人拉黑了
+    const [avoid] = await conn.execute<RowDataPacket[]>(
+      'SELECT id FROM session_avoid_rules WHERE session_id = ? AND blocked_user_id = ? AND revoked_at IS NULL LIMIT 1',
+      [targetSessionId, ownerUserId],
+    );
+
+    /**
+     * 时间冲突：与报名同口径，但必须排除**正在移动的这条**（r.id <> ?），
+     * 否则旧时段与新时段一旦时间重叠，自己会跟自己撞车，永远改不动。
+     */
+    let conflict = false;
+    if (String(target.kind ?? 'NORMAL') !== 'PROXY') {
+      const [clash] = await conn.execute<RowDataPacket[]>(
+        `SELECT r.id FROM registrations r
+           JOIN event_sessions s ON s.id = r.session_id
+          WHERE r.user_id = ? AND r.id <> ?
+            AND r.status IN ('PENDING_PAYMENT','CONFIRMED','CHECKED_IN')
+            AND s.kind <> 'PROXY' AND s.start_at < ? AND s.end_at > ?
+          LIMIT 1`,
+        [ownerUserId, regId, target.end_at, target.start_at],
+      );
+      conflict = clash.length > 0;
+    }
+
+    const snapshot = reg.refund_policy_snapshot ?? { freeCancelBeforeHours: 24, feeRatio: 0 };
+    const decision = decideSessionSwitch({
+      status: reg.status,
+      eventId,
+      from: from ? { id: String(from.id), kind: String(from.kind ?? 'NORMAL'), startAt: isoTime(from.start_at) } : null,
+      to: {
+        id: String(target.id), eventId, kind: String(target.kind ?? 'NORMAL'), status: target.status,
+        startAt: isoTime(target.start_at), capacity: Number(target.capacity), capacityUsed: Number(target.capacity_used),
+      },
+      restricted: avoid.length > 0,
+      conflict,
+      switchCount: Number(reg.session_switch_count ?? 0),
+      freeCancelBeforeHours: snapshot.freeCancelBeforeHours,
+    }, { admin, force });
+    if (!decision.ok) throw new AppError(decision.reasonCode ?? BIZ_CODES.SESSION_SWITCH_NOT_ALLOWED, decision.reason ?? undefined);
+
+    const isProxy = String(target.kind ?? 'NORMAL') === 'PROXY';
+    // ① 先占新位。条件更新而不是先查后写：并发下两个人同时抢最后一个名额，只有一个能命中
+    if (!isProxy) {
+      const [take] = await conn.execute<ResultSetHeader>(
+        'UPDATE event_sessions SET capacity_used = capacity_used + 1 WHERE id = ? AND capacity_used + 1 <= capacity',
+        [targetSessionId],
+      );
+      if (take.affectedRows !== 1) throw new AppError(BIZ_CODES.EVENT_FULL);
+    }
+    // ② 再放旧位（代拍不占名额，也就不能减，否则会把常规时段的计数减错）
+    if (fromId && String(from?.kind ?? 'NORMAL') !== 'PROXY') {
+      await conn.execute(
+        "UPDATE event_sessions SET capacity_used = capacity_used - 1 WHERE id = ? AND kind <> 'PROXY' AND capacity_used > 0",
+        [fromId],
+      );
+    }
+
+    const now = toSqlDateTime();
+    await conn.execute(
+      `UPDATE registrations
+          SET session_id = ?, prev_session_id = ?, session_switched_at = ?,
+              session_switch_count = session_switch_count + 1
+        WHERE id = ?`,
+      [targetSessionId, fromId, now, regId],
+    );
+
+    /**
+     * 人挪走后，他在**旧时段**设的回避规则一并失效——与取消同口径。
+     * 人都不在那个时段了，名单还挂着继续拦别人，对第三方不公平也不好解释。
+     */
+    if (fromId && fromId !== targetSessionId) {
+      await conn.execute(
+        `UPDATE session_avoid_rules
+            SET revoked_at = ?, revoked_by = ?, updated_at = ?
+          WHERE session_id = ? AND owner_user_id = ? AND revoked_at IS NULL`,
+        [now, ownerUserId, now, fromId, ownerUserId],
+      );
+    }
+
+    return {
+      eventId, fromSessionId: fromId, toSessionId: targetSessionId,
+      fromLabel: from ? from.label : null, toLabel: target.label,
+    };
+  });
+}
+
+/**
+ * 改时段候选清单：把同场次的每个时段都过一遍 decideSessionSwitch，逐项给出可否与原因。
+ *
+ * 与「报名可选时段」(events/:id/availability) 是两套判据，刻意不复用：
+ * 那套含价格档位、余额、报名窗口、会员门槛，会把「余额不够再报一次」误判成不能改期，
+ * 也会把已过报名截止但还没开演的场次一律判死。改期的钱早就定了、早就收了。
+ *
+ * 这里不加锁（只读快照）：用户看着列表犹豫的这几秒里名额本来就会变，
+ * 真正的一致性由提交时的条件更新保证——列表说「可改」而提交时满了，会明确报「名额已满」。
+ */
+async function sessionSwitchOptionsOf(
+  regId: string,
+  ownerUserId: string,
+  opts: { admin?: boolean; force?: boolean } = {},
+): Promise<SessionSwitchOptionsDto> {
+  const admin = opts.admin === true;
+  const force = admin && opts.force === true;
+
+  const [regRows] = await pool.execute<RegistrationRow[]>(
+    `SELECT r.*, e.title AS event_title
+       FROM registrations r LEFT JOIN events e ON e.id = r.event_id
+      WHERE r.id = ?`,
+    [regId],
+  );
+  const reg = regRows[0];
+  if (!reg) throw new AppError(BIZ_CODES.RESOURCE_NOT_FOUND);
+  const eventId = String(reg.event_id);
+
+  const [sessions] = await pool.execute<SessionRow[]>(
+    'SELECT * FROM event_sessions WHERE event_id = ? ORDER BY sort_no ASC, start_at ASC',
+    [eventId],
+  );
+  const currentId = reg.session_id ? String(reg.session_id) : null;
+  const current = sessions.find((s) => String(s.id) === currentId);
+  const snapshot = reg.refund_policy_snapshot ?? { freeCancelBeforeHours: 24, feeRatio: 0 };
+
+  // 一次性取回避名单与冲突时段，避免每个候选各查一遍（场次可能有十几个时段）
+  const [avoidRows] = await pool.execute<RowDataPacket[]>(
+    `SELECT session_id FROM session_avoid_rules
+      WHERE blocked_user_id = ? AND revoked_at IS NULL
+        AND session_id IN (SELECT id FROM event_sessions WHERE event_id = ?)`,
+    [ownerUserId, eventId],
+  );
+  const restricted = new Set(avoidRows.map((r) => String(r.session_id)));
+  const [busyRows] = await pool.execute<RowDataPacket[]>(
+    `SELECT s.start_at, s.end_at FROM registrations r
+       JOIN event_sessions s ON s.id = r.session_id
+      WHERE r.user_id = ? AND r.id <> ?
+        AND r.status IN ('PENDING_PAYMENT','CONFIRMED','CHECKED_IN') AND s.kind <> 'PROXY'`,
+    [ownerUserId, regId],
+  );
+  const busy = busyRows.map((r) => ({ start: Date.parse(`${String(r.start_at).replace(' ', 'T')}Z`), end: Date.parse(`${String(r.end_at).replace(' ', 'T')}Z`) }));
+
+  const options: SessionSwitchOptionDto[] = sessions.map((s) => {
+    const id = String(s.id);
+    const kind = String(s.kind ?? 'NORMAL') === 'PROXY' ? 'PROXY' : 'NORMAL';
+    const start = Date.parse(`${String(s.start_at).replace(' ', 'T')}Z`);
+    const end = Date.parse(`${String(s.end_at).replace(' ', 'T')}Z`);
+    const decision = decideSessionSwitch({
+      status: reg.status,
+      eventId,
+      from: current ? { id: String(current.id), kind: String(current.kind ?? 'NORMAL'), startAt: isoTime(current.start_at) } : null,
+      to: {
+        id, eventId, kind, status: s.status, startAt: isoTime(s.start_at),
+        capacity: Number(s.capacity), capacityUsed: Number(s.capacity_used),
+      },
+      restricted: restricted.has(id),
+      conflict: kind !== 'PROXY' && busy.some((b) => b.start < end && b.end > start),
+      switchCount: Number(reg.session_switch_count ?? 0),
+      freeCancelBeforeHours: snapshot.freeCancelBeforeHours,
+    }, { admin, force });
+    return {
+      sessionId: id, label: s.label, startAt: isoTime(s.start_at), endAt: isoTime(s.end_at),
+      kind, status: s.status as SessionSwitchOptionDto['status'],
+      capacity: Number(s.capacity), capacityUsed: Number(s.capacity_used),
+      // 代拍不限人数，给 null 而不是一个假数字
+      remaining: kind === 'PROXY' ? null : Math.max(0, Number(s.capacity) - Number(s.capacity_used)),
+      isCurrent: id === currentId,
+      canSwitch: decision.ok, reasonCode: decision.reasonCode, reason: decision.reason,
+    };
+  });
+
+  return {
+    registrationId: regId, eventId, eventTitle: reg.event_title ?? null, currentSessionId: currentId,
+    // 后台不限次，回 null 而不是一个会让运营误以为有上限的数字
+    remainingSwitches: admin ? null : Math.max(0, MAX_SESSION_SWITCH_SELF - Number(reg.session_switch_count ?? 0)),
+    options,
+  };
+}
+
+/**
  * 后台手动录入（线下报名 / 补录）。
  *
  * 与线上自助登记**对齐**的部分（这里刻意复用同一套口径与同一批校验）：
@@ -725,6 +971,61 @@ export function mountRegistrations(app: Express): void {
     sendOk(res, { id: req.params.id });
   }));
 
+  /**
+   * 改时段候选清单（自助）。
+   * 归属校验在这里做而不是在 sessionSwitchOptionsOf 里：那个函数后台也要用，
+   * 后台代改时传进去的 userId 是报名人而不是操作人。
+   */
+  pub.get('/:id/session-options', asyncHandler(async (req, res) => {
+    const identity = getIdentity();
+    if (!identity) throw new AppError(BIZ_CODES.UNAUTHORIZED);
+    const [rows] = await pool.execute<RegistrationRow[]>('SELECT user_id FROM registrations WHERE id = ?', [req.params.id]);
+    const row = rows[0];
+    if (!row) throw new AppError(BIZ_CODES.RESOURCE_NOT_FOUND);
+    if (String(row.user_id) !== identity.userId) throw new AppError(BIZ_CODES.RESOURCE_NOT_OWNED);
+    sendOk(res, await sessionSwitchOptionsOf(req.params.id, identity.userId));
+  }));
+
+  /**
+   * 自助改时段。
+   *
+   * 刻意**不收 Idempotency-Key**：改期不涉及钱，重复提交的后果是「次数多扣一次」，
+   * 而第二次提交必然撞上 decideSessionSwitch 的「已经在该时段」判定被拒——
+   * 天然幂等，再加一张幂等表只是徒增复杂度。
+   */
+  pub.post('/:id/switch-session', validateBody(sessionSwitchSchema), asyncHandler(async (req, res) => {
+    const identity = getIdentity();
+    if (!identity) throw new AppError(BIZ_CODES.UNAUTHORIZED);
+    const payload = req.body as SessionSwitchPayload;
+    const [rows] = await pool.execute<RegistrationRow[]>('SELECT user_id FROM registrations WHERE id = ?', [req.params.id]);
+    const row = rows[0];
+    if (!row) throw new AppError(BIZ_CODES.RESOURCE_NOT_FOUND);
+    if (String(row.user_id) !== identity.userId) throw new AppError(BIZ_CODES.RESOURCE_NOT_OWNED);
+    const moved = await switchRegistrationSession(req.params.id, identity.userId, payload.sessionId);
+    await auditOf(res)?.({
+      action: 'REGISTRATION_SESSION_SWITCH', targetType: 'registration', targetId: req.params.id,
+      before: { sessionId: moved.fromSessionId, sessionLabel: moved.fromLabel },
+      after: { sessionId: moved.toSessionId, sessionLabel: moved.toLabel, self: true },
+      actorId: identity.userId,
+    });
+    const [after] = await pool.execute<RegistrationRow[]>(
+      `SELECT r.*, e.title AS event_title,
+              u.wechat_id AS user_wechat_id, u.nickname AS user_nickname,
+              s.label AS session_label, s.start_at AS session_start_at, s.end_at AS session_end_at,
+              s.capacity AS session_capacity, s.capacity_used AS session_capacity_used,
+              s.status AS session_status, s.sort_no AS session_sort_no, s.kind AS session_kind,
+              c.title AS coupon_title
+         FROM registrations r
+         LEFT JOIN events e ON e.id = r.event_id
+         LEFT JOIN users u ON u.id = r.user_id
+         LEFT JOIN event_sessions s ON s.id = r.session_id
+         LEFT JOIN coupons c ON c.id = r.coupon_id
+        WHERE r.id = ?`,
+      [req.params.id],
+    );
+    sendOk(res, registrationDtoOf(after[0]!));
+  }));
+
   const admin = Router();
   admin.use(authenticate, requireCapabilities('admin:registration:write'));
   admin.get('/', validateQuery(adminRegistrationListQuerySchema), asyncHandler(async (req, res) => {
@@ -917,6 +1218,14 @@ export function mountRegistrations(app: Express): void {
     sendOk(res, { registrations: created, seats: created.length, warnings }, 201);
   }));
 
+  /** 后台改时段候选清单：与自助同一套判定，但按后台口径（不限次、不看取消窗口） */
+  admin.get('/:id/session-options', asyncHandler(async (req, res) => {
+    const [rows] = await pool.execute<RegistrationRow[]>('SELECT user_id FROM registrations WHERE id = ?', [req.params.id]);
+    const row = rows[0];
+    if (!row) throw new AppError(BIZ_CODES.RESOURCE_NOT_FOUND);
+    sendOk(res, await sessionSwitchOptionsOf(req.params.id, String(row.user_id), { admin: true }));
+  }));
+
   admin.patch('/:id', validateBody(adminRegistrationActionSchema), asyncHandler(async (req, res) => {
     const payload = req.body as AdminRegistrationActionPayload;
     const identity = getIdentity();
@@ -944,6 +1253,33 @@ export function mountRegistrations(app: Express): void {
       actorId: identity.userId,
     });
     sendOk(res, { id: req.params.id });
+  }));
+
+  /**
+   * 后台代改时段：不限次、不看取消窗口（现场调度），reason 必填。
+   * force 只越过回避名单，容量/场次归属/报名状态/时段类型四条后台也不能越过。
+   */
+  admin.post('/:id/switch-session', validateBody(adminSessionSwitchSchema), asyncHandler(async (req, res) => {
+    const identity = getIdentity();
+    if (!identity) throw new AppError(BIZ_CODES.UNAUTHORIZED);
+    const payload = req.body as AdminSessionSwitchPayload;
+    const [rows] = await pool.execute<RegistrationRow[]>('SELECT * FROM registrations WHERE id = ?', [req.params.id]);
+    const row = rows[0];
+    if (!row) throw new AppError(BIZ_CODES.RESOURCE_NOT_FOUND);
+    const moved = await switchRegistrationSession(req.params.id, String(row.user_id), payload.sessionId, {
+      admin: true, force: payload.force,
+    });
+    await auditOf(res)?.({
+      action: 'REGISTRATION_SESSION_SWITCH', targetType: 'registration', targetId: req.params.id,
+      before: { sessionId: moved.fromSessionId, sessionLabel: moved.fromLabel, status: row.status },
+      after: {
+        sessionId: moved.toSessionId, sessionLabel: moved.toLabel, reason: payload.reason,
+        // 越过回避名单是运营决策，留显式标记，事后能查是谁强改的
+        ...(payload.force ? { force: true } : {}),
+      },
+      actorId: identity.userId,
+    });
+    sendOk(res, { id: req.params.id, sessionId: moved.toSessionId });
   }));
 
   /** 非会员线下支付后确认收款；会员报名不需要此操作 */

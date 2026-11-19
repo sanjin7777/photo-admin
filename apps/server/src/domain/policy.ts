@@ -5,6 +5,7 @@
 import {
   BIZ_CODES,
   FREE_CANCEL_BEFORE_HOURS,
+  MAX_SESSION_SWITCH_SELF,
   refundAmountOf,
   satisfiesLevel,
   satisfiesVisibility,
@@ -166,4 +167,114 @@ export function canCancel(
 export function voteWindowOpen(openAt: string, closeAt: string, now: Date = new Date()): boolean {
   const t = now.getTime();
   return t >= parseUtc(openAt) && t < parseUtc(closeAt);
+}
+
+/* ---------------- 同场次内更换时间段 ---------------- */
+
+/**
+ * 改期判定所需的报名侧事实（由调用方在事务内查好再传进来，本函数不碰 DB）。
+ *
+ * `restricted` / `conflict` 刻意收成布尔而不是让本函数去查：
+ * 判定逻辑要能被 verify 直接喂数据断言，查库的部分留在模块里由真实接口实测覆盖。
+ */
+export interface SessionSwitchInput {
+  /** 报名当前状态 */
+  status: string;
+  /** 报名所属场次 id */
+  eventId: string;
+  /** 报名当前所在时段；旧数据可能为 null */
+  from: { id: string; kind?: string; startAt: string } | null;
+  /** 目标时段 */
+  to: { id: string; eventId: string; kind?: string; status: string; startAt: string; capacity: number; capacityUsed: number };
+  /** 该用户在目标时段命中回避名单 */
+  restricted: boolean;
+  /** 目标时段与该用户其它活跃报名时间重叠（不含正在改的这条） */
+  conflict: boolean;
+  /** 已改期次数 */
+  switchCount: number;
+  /** 该场次退款政策里的免费取消提前量（小时） */
+  freeCancelBeforeHours: number;
+  now?: Date;
+}
+
+/**
+ * 改期可选状态：只有「名额还活着、人还没到场」的两种。
+ *
+ * 为什么排除 CHECKED_IN：人已经签到入场了，再把报名挪到别的时段等于伪造出勤记录。
+ * 为什么排除 REFUND_PENDING / REFUNDED：退款单已经挂在旧时段上，挪走会让退款对不上账。
+ */
+const SWITCHABLE_STATUSES: readonly string[] = ['PENDING_PAYMENT', 'CONFIRMED'];
+
+export interface SessionSwitchDecision {
+  ok: boolean;
+  reasonCode: number | null;
+  /** 直接展示给用户的中文原因；ok 时为 null */
+  reason: string | null;
+}
+
+/**
+ * 同场次内改时段的可否判定（纯函数）。
+ *
+ * 校验链顺序固定：归属场次 → 报名状态 → 是否原地 → 时段类型 → 目标时段状态/是否已开始
+ *   → 容量 → 回避名单 → 时间冲突 → 自助限次与取消窗口。
+ * 把「容量」放在「回避/冲突」之前是刻意的：满员是最常见也最无争议的原因，
+ * 先告诉用户「满了」比先告诉他「你被回避了」体验好得多。
+ *
+ * 两档口径：
+ * - 自助（admin=false）：受改期次数上限与免费取消窗口约束。改期本质是「退掉旧位」，
+ *   若旧时段已过免费取消截止时间还允许改，就成了绕过取消窗口的后门。
+ * - 后台（admin=true）：不限次、不看取消窗口、允许场次已关闭报名（现场调度）。
+ *   但**容量、场次归属、报名状态、时段类型这四条后台也不能越过**——
+ *   前三条越过就是超卖/串场/伪造出勤，第四条越过会把代拍与常规出勤混在一起。
+ * - force=true（仅后台）：额外越过回避名单，与后台手动录入同口径。
+ */
+export function decideSessionSwitch(
+  input: SessionSwitchInput,
+  opts: { admin?: boolean; force?: boolean } = {},
+): SessionSwitchDecision {
+  const admin = opts.admin === true;
+  const force = admin && opts.force === true;
+  const t = (input.now ?? new Date()).getTime();
+  const deny = (reasonCode: number, reason: string): SessionSwitchDecision => ({ ok: false, reasonCode, reason });
+  const isProxy = (kind?: string): boolean => kind === 'PROXY';
+
+  if (input.to.eventId !== input.eventId) {
+    return deny(BIZ_CODES.SESSION_SWITCH_CROSS_EVENT, '只能在同一场次内更换时间段');
+  }
+  if (!SWITCHABLE_STATUSES.includes(input.status)) {
+    return deny(BIZ_CODES.SESSION_SWITCH_NOT_ALLOWED, '该报名当前状态不支持改期（已签到 / 已取消 / 退款中）');
+  }
+  if (input.from && input.from.id === input.to.id) {
+    return deny(BIZ_CODES.SESSION_SWITCH_NOT_ALLOWED, '已经在该时段，无需更换');
+  }
+  // 代拍与常规时段的计费与出勤口径不同，互改须走「取消 + 重新报名」
+  if (isProxy(input.from?.kind) !== isProxy(input.to.kind)) {
+    return deny(BIZ_CODES.SESSION_SWITCH_NOT_ALLOWED, '代拍与常规时段不能互相更换，请联系客服处理');
+  }
+  if (input.to.status !== 'OPEN') {
+    return deny(BIZ_CODES.EVENT_NOT_OPEN, '该时段已关闭报名');
+  }
+  // 已开演的时段不能往里挪人：现场名单已经定了
+  if (t >= parseUtc(input.to.startAt)) {
+    return deny(BIZ_CODES.EVENT_NOT_OPEN, '该时段已开始，不能再改入');
+  }
+  if (!isProxy(input.to.kind) && input.to.capacityUsed >= input.to.capacity) {
+    return deny(BIZ_CODES.EVENT_FULL, '该时段名额已满');
+  }
+  if (input.restricted && !force) {
+    return deny(BIZ_CODES.SESSION_RESTRICTED, '该时段暂不可选，请选择其他时段');
+  }
+  if (input.conflict) {
+    return deny(BIZ_CODES.SCHEDULE_CONFLICT, '该时段与你已报名的其它场次时间冲突');
+  }
+  if (!admin) {
+    if (input.switchCount >= MAX_SESSION_SWITCH_SELF) {
+      return deny(BIZ_CODES.SESSION_SWITCH_LIMIT, `更换时间段次数已用完（上限 ${MAX_SESSION_SWITCH_SELF} 次），请联系客服`);
+    }
+    // 旧时段已过免费取消截止时间：改期等价于退旧位，不能借改期绕过取消窗口
+    if (input.from && !canCancel(input.freeCancelBeforeHours, input.from.startAt, input.now)) {
+      return deny(BIZ_CODES.REFUND_WINDOW_CLOSED, '原时段已超过可取消时间，请联系客服处理');
+    }
+  }
+  return { ok: true, reasonCode: null, reason: null };
 }

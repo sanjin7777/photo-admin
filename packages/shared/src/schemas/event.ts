@@ -199,6 +199,38 @@ export const registrationCancelSchema = z
 export type RegistrationCancelPayload = z.infer<typeof registrationCancelSchema>;
 
 /**
+ * 自助更换时间段（同场次内）。
+ *
+ * 只收目标 sessionId：金额、名额、状态、回避名单一律服务端重算。
+ * 刻意**不收 eventId**——目标时段必须属于原场次，服务端从报名记录里取 event_id 去比对，
+ * 让前端传 eventId 等于给它一个「声明自己想换到哪场」的机会，反而多一处要防的口子。
+ * 也刻意不收 ignoreConflict：改时段是「挪位置」，撞车就该让用户先处理冲突，
+ * 不像首次报名那样有「我知情，仍要报」的正当场景。
+ */
+export const sessionSwitchSchema = z
+  .object({ sessionId: idSchema })
+  .strict();
+export type SessionSwitchPayload = z.infer<typeof sessionSwitchSchema>;
+
+/**
+ * 后台代改时间段。
+ *
+ * 与自助的三点差异（都源于「运营在替人处理，且要留痕」）：
+ * - reason 必填（reasonSchema）：改期是运营决策，事后要能查到为什么；
+ * - force 可越过回避名单（与手动录入同口径），但**不能**越过容量与场次归属；
+ * - 不受自助改期次数上限与免费取消窗口限制。
+ */
+export const adminSessionSwitchSchema = z
+  .object({
+    sessionId: idSchema,
+    reason: reasonSchema,
+    /** 目标时段命中回避名单时仍强制改期；默认不强制 */
+    force: z.boolean().default(false),
+  })
+  .strict();
+export type AdminSessionSwitchPayload = z.infer<typeof adminSessionSwitchSchema>;
+
+/**
  * 后台手动录入（线下报名）。
  *
  * 与线上报名的差异：

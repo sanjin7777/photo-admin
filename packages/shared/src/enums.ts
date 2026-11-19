@@ -150,6 +150,12 @@ export const AUDIT_ACTIONS = [
   'REGISTRATION_STATUS_CHANGE',
   /** 后台手动录入线下报名 */
   'REGISTRATION_MANUAL_CREATE',
+  /**
+   * 同场次内更换时间段（用户自助 / 后台代改）。
+   * 刻意与 REGISTRATION_STATUS_CHANGE 分开：改时段不动状态、不动金额，
+   * 混在一起会让「谁动了钱」和「谁挪了位置」在同一条流水里分不开。
+   */
+  'REGISTRATION_SESSION_SWITCH',
   'EVENT_STATUS_CHANGE',
   'VOTE_CONFIG_CHANGE',
   'VOTE_RESULT_PUBLISH',

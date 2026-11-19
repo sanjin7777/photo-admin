@@ -2448,4 +2448,113 @@ const adminRegView61 = read('apps/admin/src/views/RegistrationsView.vue');
 assert.ok(adminRegView61.includes('后台取消不受「免费取消截止时间」限制'),
   '确认弹窗要明说后台不受时间限制，否则运营会以为还得赶截止');
 
-console.log(`VERIFY_OK: 61 组断言通过（角色边界/导入/Mock/三块图区/模特独立建档/时段冲突/枚举对齐/邀请码/多名额/手机号移除/会员授予/图片上传/乱码修复/图片诊断/编辑弹窗回填/调账一步化/重置密码/3001修复/改密与强制改密/退款资金链与协议与限流/投票开放与状态回填/投票解耦与流水与报名展示/海报导出与二维码配置/网站与客服二维码/海报标题配置/前台双 Tab 与截止只读/优惠券/积分化与协议同意/注册隐藏与退款场次与权限日志/手动录入与后台易用性/后台整体优化/下拉选人与默认值与时段名额与导出/赠送积分/报名来源与退款渠道/投票图片灯箱/人工报名门槛/模特身高三围会员可见/场景库/会话延长与无操作提示/列表行内门槛与客户端票数手动刷新/投票直接关联模特与全系统去会员诱导/投票结果缩略图与名额名单弹窗/后台自助改密/场次模特照片取自模特库/海报设计器与版式持久化/双模特各自照片与服装/部署打包路径/工程化与真分页/昵称必显/幂等重放与冲突详情透传/普通用户待支付流程/近期排序与游客信息隐藏/取消后收款拦截与线下退款提示/每场人数比/海报多配色与设计器工作台/场次高度自适应与溢出修复/文字排版与效果与锁定及三栏布局/后台取消不受取消窗口限制；DDL ${tables.length} 表 / 种子 ${seedTables.length} 表一致；双端能力名对齐`);
+/* ---------- 第 62 组：同场次内更换时间段 ---------- */
+// 纯函数：校验链顺序 + 自助与后台两档口径
+const swBase = () => ({
+  status: 'CONFIRMED',
+  eventId: '1',
+  from: { id: '21', kind: 'NORMAL', startAt: '2026-12-20 10:00:00.000' },
+  to: {
+    id: '22', eventId: '1', kind: 'NORMAL', status: 'OPEN',
+    startAt: '2026-12-20 12:00:00.000', capacity: 4, capacityUsed: 1,
+  },
+  restricted: false, conflict: false, switchCount: 0, freeCancelBeforeHours: 24, now,
+});
+const sw = (over = {}, opts) => S.decideSessionSwitch({ ...swBase(), ...over }, opts);
+assert.equal(sw().ok, true, '同场次、目标有空位、旧时段在取消窗口内，应当允许改期');
+// 跨场次等于换商品（价格/政策/券都可能不同），只能取消后重报
+assert.equal(sw({ to: { ...swBase().to, eventId: '2' } }).reasonCode, S.BIZ_CODES.SESSION_SWITCH_CROSS_EVENT);
+// 已签到（等于伪造出勤）与退款中（退款单挂在旧时段上）都不能改
+assert.equal(sw({ status: 'CHECKED_IN' }).reasonCode, S.BIZ_CODES.SESSION_SWITCH_NOT_ALLOWED);
+assert.equal(sw({ status: 'REFUND_PENDING' }).reasonCode, S.BIZ_CODES.SESSION_SWITCH_NOT_ALLOWED);
+assert.equal(sw({ to: { ...swBase().to, id: '21' } }).reasonCode, S.BIZ_CODES.SESSION_SWITCH_NOT_ALLOWED);
+// 代拍与常规时段计费与出勤口径不同，互改须走取消 + 重报
+assert.equal(sw({ to: { ...swBase().to, kind: 'PROXY' } }).reasonCode, S.BIZ_CODES.SESSION_SWITCH_NOT_ALLOWED);
+assert.equal(sw({ to: { ...swBase().to, status: 'CLOSED' } }).reasonCode, S.BIZ_CODES.EVENT_NOT_OPEN);
+// 已开演的时段不能再往里挪人：现场名单已经定了
+assert.equal(sw({ to: { ...swBase().to, startAt: '2026-11-08 10:00:00.000' } }).reasonCode, S.BIZ_CODES.EVENT_NOT_OPEN);
+assert.equal(sw({ to: { ...swBase().to, capacityUsed: 4 } }).reasonCode, S.BIZ_CODES.EVENT_FULL);
+// 代拍不占人数，容量对它无意义
+assert.equal(sw({ from: { ...swBase().from, kind: 'PROXY' }, to: { ...swBase().to, kind: 'PROXY', capacityUsed: 9 } }).ok, true);
+// 满员先于回避与冲突：先说「满了」比先说「你被回避了」争议小
+assert.equal(sw({ to: { ...swBase().to, capacityUsed: 4 }, restricted: true, conflict: true }).reasonCode, S.BIZ_CODES.EVENT_FULL);
+assert.equal(sw({ restricted: true }).reasonCode, S.BIZ_CODES.SESSION_RESTRICTED);
+assert.equal(sw({ restricted: true }, { admin: true, force: true }).ok, true, 'force 只给后台，且只放开回避名单');
+assert.equal(sw({ conflict: true }).reasonCode, S.BIZ_CODES.SCHEDULE_CONFLICT);
+assert.equal(sw({ conflict: true }, { admin: true, force: true }).reasonCode, S.BIZ_CODES.SCHEDULE_CONFLICT,
+  'force 不得越过时间冲突：会员同一时间只能出现在一个现场');
+// 自助限次与免费取消窗口；后台都不受（运营常在人已经到临场时接电话）
+assert.equal(sw({ switchCount: 3 }).reasonCode, S.BIZ_CODES.SESSION_SWITCH_LIMIT);
+assert.equal(sw({ switchCount: 3 }, { admin: true }).ok, true);
+assert.equal(sw({ from: { ...swBase().from, startAt: '2026-11-09 00:00:00.000' } }).reasonCode, S.BIZ_CODES.REFUND_WINDOW_CLOSED);
+assert.equal(sw({ from: { ...swBase().from, startAt: '2026-11-09 00:00:00.000' } }, { admin: true }).ok, true);
+// 后台也越不过容量：越过就是超卖
+assert.equal(sw({ to: { ...swBase().to, capacityUsed: 4 } }, { admin: true, force: true }).reasonCode, S.BIZ_CODES.EVENT_FULL);
+assert.equal(S.MAX_SESSION_SWITCH_SELF, 3, '自助改期上限须为常量，前端提示与服务端判定共用同一个值');
+
+// 服务端：先占新位再放旧位，且冲突查询排除自己
+const reg62 = read('apps/server/src/modules/registrations.module.ts');
+const switchFn = reg62.slice(reg62.indexOf('async function switchRegistrationSession'), reg62.indexOf('async function sessionSwitchOptionsOf'));
+assert.ok(switchFn.length > 0, '改期主函数须独立成函数，两条路由共用同一份逻辑');
+const takeIdx = switchFn.indexOf('capacity_used = capacity_used + 1 WHERE id = ? AND capacity_used + 1 <= capacity');
+const releaseIdx = switchFn.indexOf("capacity_used = capacity_used - 1 WHERE id = ? AND kind <> 'PROXY' AND capacity_used > 0");
+assert.ok(takeIdx > 0 && releaseIdx > takeIdx,
+  '必须先占新位再放旧位：反序会出现「旧位已放、新位没抢到」的空窗，名额白丢');
+assert.ok(/r\.user_id = \? AND r\.id <> \?/.test(switchFn),
+  '时间冲突查询须排除正在移动的这条报名，否则新旧时段一重叠就自己跟自己撞车，永远改不动');
+assert.ok(switchFn.includes('session_switch_count = session_switch_count + 1'),
+  '改期次数必须落库：不记次数，自助上限根本无从判断');
+assert.ok(switchFn.includes('prev_session_id = ?'),
+  '须记下原时段：会员说「我没改过」时，运营要能当场对上');
+assert.ok(switchFn.includes('owner_user_id = ?') && switchFn.includes('revoked_at = ?'),
+  '人挪走后旧时段里他设的回避规则要一并失效，与取消同口径');
+assert.ok(reg62.includes("pub.post('/:id/switch-session'") && reg62.includes("admin.post('/:id/switch-session'"),
+  '两端各要一个改时段入口，共用同一个服务端函数');
+assert.ok(/switchRegistrationSession\([\s\S]{0,200}?admin: true, force: payload\.force,/.test(reg62),
+  '后台入口须把 admin 与 force 一起传下去，否则 force 开关形同虚设');
+assert.ok(!/switch-session[\s\S]{0,400}?IDEMPOTENCY_KEY_HEADER/.test(reg62),
+  '改时段不该收幂等键：不涉及钱，重复提交必然撞「已经在该时段」被拒，天然幂等');
+
+// 迁移：三个新列 + 允许回滚
+const mig62 = read('apps/server/src/migrations/032_registration_session_switch.sql');
+for (const col of ['session_switch_count', 'prev_session_id', 'session_switched_at']) {
+  assert.ok(mig62.includes(col), `迁移 032 须加列 ${col}`);
+}
+assert.ok(!/prev_session_id[\s\S]{0,200}?FOREIGN KEY/i.test(mig62),
+  'prev_session_id 刻意不加外键：时段被运营删掉时，不能让历史改期记录把删除挡住');
+
+// 契约层：错误码、常量、schema、DTO
+const err62 = read('packages/shared/src/errors.ts');
+assert.ok(err62.includes('SESSION_SWITCH_CROSS_EVENT: 4026') && err62.includes('SESSION_SWITCH_NOT_ALLOWED: 4027')
+  && err62.includes('SESSION_SWITCH_LIMIT: 4028'), '改时段三个错误码须从 4026 起（4004/4009 已退役留空）');
+const sch62 = read('packages/shared/src/schemas/event.ts');
+assert.ok(sch62.includes('export const sessionSwitchSchema = z') && !/sessionSwitchSchema = z[\s\S]{0,120}?eventId/.test(sch62),
+  '自助改期 schema 刻意不收 eventId：目标时段必须属于原场次，由服务端从报名记录取 event_id 比对');
+assert.ok(sch62.includes('export const adminSessionSwitchSchema = z') && sch62.includes('reason: reasonSchema'),
+  '后台改期须必填原因，事后要能查到为什么挪');
+const dom62 = read('packages/shared/src/types/domain.ts');
+assert.ok(dom62.includes('SessionSwitchOptionDto') && dom62.includes('canSwitch: boolean') && dom62.includes('reason: string | null'),
+  '候选时段须由服务端给 canSwitch 与中文 reason，前端不自算（名额/回避/冲突/次数都在服务端）');
+assert.ok(dom62.includes('remainingSwitches: number | null'),
+  '剩余次数须为 null 表示后台不限次，写死 0 会让后台显示「已用完」');
+
+// 两端 UI：入口按钮 + 复用同一份候选接口
+const web62 = read('apps/web/src/views/MyRegistrationsView.vue');
+assert.ok(web62.includes('改时间段') && web62.includes('api.registrations.switchSession('),
+  '用户端须有改时段入口并真的调接口');
+assert.ok(web62.includes('费用不变，无需重新付款'),
+  '用户端须说明费用不变：否则会员以为又要付一次钱，还是宁可取消重报');
+const admin62 = read('apps/admin/src/views/RegistrationsView.vue');
+assert.ok(admin62.includes('改时段') && admin62.includes('api.admin.registrations.switchSession('),
+  '管理端须有改时段入口并真的调接口');
+assert.ok(admin62.includes('容量与状态仍会拦截'),
+  '后台 force 开关须写明边界：运营要知道它不是万能放行');
+
+// mock：与真实端同一套判断顺序
+const mock62 = read('mock/index.ts');
+assert.ok(mock62.includes('function mockSessionSwitchCheck(') && mock62.includes('function mockApplySessionSwitch('),
+  'mock 须同步改时段：本地演示时这条链路不能是空的');
+assert.ok(mock62.includes('sessionSwitchCount: Number('),
+  'mock 也要累加改期次数，否则本地试不出自助上限');
+
+console.log(`VERIFY_OK: 62 组断言通过（角色边界/导入/Mock/三块图区/模特独立建档/时段冲突/枚举对齐/邀请码/多名额/手机号移除/会员授予/图片上传/乱码修复/图片诊断/编辑弹窗回填/调账一步化/重置密码/3001修复/改密与强制改密/退款资金链与协议与限流/投票开放与状态回填/投票解耦与流水与报名展示/海报导出与二维码配置/网站与客服二维码/海报标题配置/前台双 Tab 与截止只读/优惠券/积分化与协议同意/注册隐藏与退款场次与权限日志/手动录入与后台易用性/后台整体优化/下拉选人与默认值与时段名额与导出/赠送积分/报名来源与退款渠道/投票图片灯箱/人工报名门槛/模特身高三围会员可见/场景库/会话延长与无操作提示/列表行内门槛与客户端票数手动刷新/投票直接关联模特与全系统去会员诱导/投票结果缩略图与名额名单弹窗/后台自助改密/场次模特照片取自模特库/海报设计器与版式持久化/双模特各自照片与服装/部署打包路径/工程化与真分页/昵称必显/幂等重放与冲突详情透传/普通用户待支付流程/近期排序与游客信息隐藏/取消后收款拦截与线下退款提示/每场人数比/海报多配色与设计器工作台/场次高度自适应与溢出修复/文字排版与效果与锁定及三栏布局/后台取消不受取消窗口限制/同场次内更换时间段；DDL ${tables.length} 表 / 种子 ${seedTables.length} 表一致；双端能力名对齐`);

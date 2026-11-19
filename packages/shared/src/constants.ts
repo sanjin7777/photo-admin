@@ -31,6 +31,15 @@ export const IDEMPOTENCY_DEDUP_WINDOW_HOURS = 24;
 /** 业务规则（对应方案 §1 暂定假设） */
 export const FREE_CANCEL_BEFORE_HOURS = 24;
 
+/**
+ * 同场次内自助更换时间段的次数上限。
+ *
+ * 为什么要限：改时段是「先占新位、再放旧位」，不限次的话一个人可以反复
+ * 把热门时段占住再换走，别人看到的一直是「已满」。3 次足够覆盖真实改期需求
+ * （通常是临时有事挪一次），再多就该找运营处理了。后台代改不受此限。
+ */
+export const MAX_SESSION_SWITCH_SELF = 3;
+
 export const PAGE_SIZE_DEFAULT = 20;
 export const PAGE_SIZE_MAX = 100;
 export const TIMEZONE_DISPLAY = 'Asia/Shanghai';

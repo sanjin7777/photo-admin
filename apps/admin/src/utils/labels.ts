@@ -79,7 +79,7 @@ export const TXN_DIRECTION: Record<string, Meta> = {
 export const AUDIT_ACTION: Record<string, string> = {
   LOGIN: '登录', LOGOUT: '登出', MEMBERSHIP_GRANT: '授予会员', MEMBERSHIP_REVOKE: '撤销会员',
   BALANCE_ADJUST: '积分调账', REFUND_REVIEW: '退款审核', REFUND_SETTLE: '线下退款完成', REGISTRATION_STATUS_CHANGE: '报名状态变更',
-  REGISTRATION_MANUAL_CREATE: '手动录入报名',
+  REGISTRATION_MANUAL_CREATE: '手动录入报名', REGISTRATION_SESSION_SWITCH: '更换时间段',
   EVENT_STATUS_CHANGE: '场次状态变更', VOTE_CONFIG_CHANGE: '投票配置变更', VOTE_RESULT_PUBLISH: '投票结果发布',
   DATA_EXPORT: '数据导出', MEMBER_IMPORT: '会员批量导入',
   USER_CREATE: '创建用户', USER_UPDATE: '修改用户资料', USER_PASSWORD_RESET: '重置密码',
