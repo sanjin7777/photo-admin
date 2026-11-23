@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { changePasswordSchema } from '@photo/shared';
+import { browserRememberStore, clearRememberedLogin } from '@photo/shared/session';
 import { api } from '../api';
 import { useSessionStore } from '../stores/session';
 import { useUiStore } from '../stores/ui';
@@ -36,6 +37,9 @@ async function submit(): Promise<void> {
     await api.auth.changePassword(parsed.data);
     // 服务端已换发新 Cookie；重置内存态后重新装载，避免继续携带旧能力视图
     session.resetState();
+    // 记住的旧密码此时一定过期了，留着只会在下次登录时填错一次、还多一次失败计数
+    const store = browserRememberStore();
+    if (store) clearRememberedLogin(store);
     await session.hydrate();
     ui.notify('密码已修改', 'success');
     await router.replace('/');

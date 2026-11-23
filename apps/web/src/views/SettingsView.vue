@@ -7,6 +7,7 @@
  */
 import { ref } from 'vue';
 import { useRouter } from 'vue-router';
+import { browserRememberStore, clearRememberedLogin } from '@photo/shared/session';
 import { api } from '../api';
 import { useSessionStore } from '../stores/session';
 import { useUiStore } from '../stores/ui';
@@ -15,6 +16,11 @@ const session = useSessionStore();
 const ui = useUiStore();
 const router = useRouter();
 
+/**
+ * 退出登录**刻意不清**「记住的账号密码」：
+ * 用户勾这个就是为了下次不用重输，退出一次就抹掉等于把功能废掉。
+ * 想清的话取消登录页的勾选即可；换人用的公共设备本来就不该勾。
+ */
 async function logout(): Promise<void> {
   try {
     await api.auth.logout();
@@ -50,6 +56,9 @@ async function confirmDelete(): Promise<void> {
     await api.auth.deleteAccount({ password: deletePassword.value });
     // 服务端已清 Cookie，这里只清内存态并回首页
     session.resetState();
+    // 账号已经没了，记住的凭据再留着只会让下次登录必然失败一次
+    const store = browserRememberStore();
+    if (store) clearRememberedLogin(store);
     deleteOpen.value = false;
     ui.notify('账号已注销', 'success');
     await router.push('/');

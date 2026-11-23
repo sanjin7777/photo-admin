@@ -1,7 +1,13 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { loginSchema } from '@photo/shared';
+import {
+  browserRememberStore,
+  clearRememberedLogin,
+  readRememberedLogin,
+  saveRememberedLogin,
+} from '@photo/shared/session';
 import { api, tokens } from '../api';
 import { useSessionStore } from '../stores/session';
 import { useUiStore } from '../stores/ui';
@@ -11,6 +17,44 @@ const errorText = ref('');
 const logoUrl = `${import.meta.env.BASE_URL}logo.jpg`;
 const router = useRouter(); const route = useRoute();
 const session = useSessionStore(); const ui = useUiStore();
+
+/**
+ * 「记住账号密码」：勾选后账号与密码存本机，下次进登录页自动预填。
+ *
+ * 后台账号权限比前台大得多，所以默认不勾、文案写明「仅限私人设备」；
+ * 会话本身与它无关——凭证仍走 HttpOnly Cookie，这个开关只管表单预填。
+ */
+const remember = ref(false);
+const rememberSupported = ref(true);
+
+onMounted(() => {
+  const store = browserRememberStore();
+  if (!store) { rememberSupported.value = false; return; }
+  const saved = readRememberedLogin({ store });
+  if (!saved) return;
+  account.value = saved.wechatId;
+  password.value = saved.password;
+  remember.value = true;
+});
+
+/** 勾选即写、取消即抹：不留「关了勾选密码还在」的中间态 */
+function onRememberChange(checked: boolean): void {
+  remember.value = checked;
+  const store = browserRememberStore();
+  if (!store) return;
+  if (!checked) { clearRememberedLogin(store); return; }
+  if (account.value.trim()) {
+    saveRememberedLogin({ wechatId: account.value.trim(), password: password.value }, { store });
+  }
+}
+
+/** 登录成功时按当前勾选补落一次（密码可能是勾选之后才输的） */
+function persistRemembered(): void {
+  const store = browserRememberStore();
+  if (!store) return;
+  if (!remember.value) { clearRememberedLogin(store); return; }
+  saveRememberedLogin({ wechatId: account.value.trim(), password: password.value }, { store });
+}
 
 /** 只接受站内绝对路径，挡掉 //evil.com、/\evil.com 这类开放重定向 */
 function safeRedirect(raw: unknown): string {
@@ -44,6 +88,8 @@ async function submit(): Promise<void> {
       ui.notify('该账号不是后台角色', 'warning');
       return;
     }
+    // 过了角色校验才记住：非后台账号记住了也进不来，留着只会在下次填错一次
+    persistRemembered();
     await router.push(safeRedirect(route.query.redirect));
   } catch {
     // 业务错误已由 http.onError 统一弹 ElMessage
@@ -69,6 +115,15 @@ async function submit(): Promise<void> {
         <el-form-item>
           <el-input v-model="password" type="password" size="large" placeholder="密码"
             autocomplete="current-password" show-password @keyup.enter="submit" />
+        </el-form-item>
+        <el-form-item class="!mb-3">
+          <el-checkbox :model-value="remember" :disabled="!rememberSupported"
+            @change="onRememberChange($event as boolean)">
+            记住账号密码
+            <span class="ml-1 text-xs text-slate-500">
+              {{ rememberSupported ? '（下次进入自动填写，仅限私人设备）' : '（此浏览器禁用了本地存储，无法记住）' }}
+            </span>
+          </el-checkbox>
         </el-form-item>
         <el-alert v-if="errorText" :title="errorText" type="error" :closable="false" show-icon class="!mb-3" />
         <el-button type="primary" native-type="button" size="large" class="w-full" @click="submit">登录</el-button>

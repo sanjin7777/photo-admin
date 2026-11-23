@@ -1,7 +1,13 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { loginSchema, registerSchema } from '@photo/shared';
+import {
+  browserRememberStore,
+  clearRememberedLogin,
+  readRememberedLogin,
+  saveRememberedLogin,
+} from '@photo/shared/session';
 import { api, tokens } from '../api';
 import { useSessionStore } from '../stores/session';
 import { useUiStore } from '../stores/ui';
@@ -15,6 +21,51 @@ const mode = ref<'login' | 'register'>('login');
 const wechatId = ref(''); const nickname = ref(''); const password = ref('');
 const inviteCode = ref('');
 const agreed = ref(false);
+
+/**
+ * 「记住账号密码」：勾选后把账号与密码存在本机 localStorage，下次进登录页自动预填。
+ *
+ * 默认不勾：这是公共设备最需要的那条默认值，多勾一次的麻烦远小于
+ * 在别人的电脑上留下自己的密码。
+ * 会话本身不依赖它——登录凭证一直走 HttpOnly Cookie（access 8 小时 / refresh 30 天），
+ * 这个开关只影响「表单会不会帮你填好」，取消勾选不会让人掉线。
+ */
+const remember = ref(false);
+/** 隐私模式下 localStorage 不可用：开关置灰并说明原因，别让用户以为勾了个寂寞 */
+const rememberSupported = ref(true);
+
+onMounted(() => {
+  const store = browserRememberStore();
+  if (!store) { rememberSupported.value = false; return; }
+  const saved = readRememberedLogin({ store });
+  if (!saved) return;
+  wechatId.value = saved.wechatId;
+  password.value = saved.password;
+  remember.value = true;
+});
+
+/**
+ * 勾选状态就是唯一真源：勾着就同步写，一取消立刻抹掉。
+ * 不在「登录成功后再写」是因为用户可能勾了却登录失败（密码错、不是后台角色），
+ * 那种情况下他下次仍然希望账号被填好。
+ */
+function onRememberChange(checked: boolean): void {
+  remember.value = checked;
+  const store = browserRememberStore();
+  if (!store) return;
+  if (!checked) { clearRememberedLogin(store); return; }
+  if (wechatId.value.trim()) {
+    saveRememberedLogin({ wechatId: wechatId.value.trim(), password: password.value }, { store });
+  }
+}
+
+/** 登录成功时按当前勾选状态落一次，确保「勾选后才输入的密码」也被记住 */
+function persistRemembered(): void {
+  const store = browserRememberStore();
+  if (!store) return;
+  if (!remember.value) { clearRememberedLogin(store); return; }
+  saveRememberedLogin({ wechatId: wechatId.value.trim(), password: password.value }, { store });
+}
 
 /**
  * 空表单时按钮直接置灰，配合 submit 里的必填提示：
@@ -67,6 +118,8 @@ async function submit(): Promise<void> {
     await api.auth.login(parsed.data);
     tokens.save();
     session.resetState();
+    // 登录成功后才落一次：把「勾了记住、但密码是勾选之后才输的」这种情况补上
+    persistRemembered();
     await router.push(safeRedirect(route.query.redirect));
   } catch {
     // 业务错误已由 http.onError 统一提示
@@ -111,6 +164,19 @@ async function submit(): Promise<void> {
         <span class="mb-1 block text-xs text-slate-500">密码</span>
         <input v-model="password" type="password" class="field" placeholder="至少 8 位，含字母与数字" autocomplete="current-password"
           @keyup.enter="submit" />
+      </label>
+
+      <!-- 只放在登录模式：注册时填的是新密码，记住了反而下次会拿它去登录 -->
+      <label v-if="mode === 'login'" class="flex items-start gap-2 text-xs leading-relaxed"
+        :class="rememberSupported ? 'text-slate-600' : 'text-slate-500'">
+        <input type="checkbox" class="mt-0.5 h-3.5 w-3.5 shrink-0 accent-brand" :checked="remember"
+          :disabled="!rememberSupported" @change="onRememberChange(($event.target as HTMLInputElement).checked)" />
+        <span>
+          记住账号密码
+          <span class="text-slate-500">
+            {{ rememberSupported ? '（下次进入自动填写，仅限私人设备）' : '（此浏览器禁用了本地存储，无法记住）' }}
+          </span>
+        </span>
       </label>
 
       <button class="btn-primary w-full" :disabled="!canSubmit" @click="submit">

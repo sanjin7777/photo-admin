@@ -2557,4 +2557,109 @@ assert.ok(mock62.includes('function mockSessionSwitchCheck(') && mock62.includes
 assert.ok(mock62.includes('sessionSwitchCount: Number('),
   'mock 也要累加改期次数，否则本地试不出自助上限');
 
-console.log(`VERIFY_OK: 62 组断言通过（角色边界/导入/Mock/三块图区/模特独立建档/时段冲突/枚举对齐/邀请码/多名额/手机号移除/会员授予/图片上传/乱码修复/图片诊断/编辑弹窗回填/调账一步化/重置密码/3001修复/改密与强制改密/退款资金链与协议与限流/投票开放与状态回填/投票解耦与流水与报名展示/海报导出与二维码配置/网站与客服二维码/海报标题配置/前台双 Tab 与截止只读/优惠券/积分化与协议同意/注册隐藏与退款场次与权限日志/手动录入与后台易用性/后台整体优化/下拉选人与默认值与时段名额与导出/赠送积分/报名来源与退款渠道/投票图片灯箱/人工报名门槛/模特身高三围会员可见/场景库/会话延长与无操作提示/列表行内门槛与客户端票数手动刷新/投票直接关联模特与全系统去会员诱导/投票结果缩略图与名额名单弹窗/后台自助改密/场次模特照片取自模特库/海报设计器与版式持久化/双模特各自照片与服装/部署打包路径/工程化与真分页/昵称必显/幂等重放与冲突详情透传/普通用户待支付流程/近期排序与游客信息隐藏/取消后收款拦截与线下退款提示/每场人数比/海报多配色与设计器工作台/场次高度自适应与溢出修复/文字排版与效果与锁定及三栏布局/后台取消不受取消窗口限制/同场次内更换时间段；DDL ${tables.length} 表 / 种子 ${seedTables.length} 表一致；双端能力名对齐`);
+/* ---------- 第 63 组：登录页「记住账号密码」 ---------- */
+// 内存版存储：直接测过期 / 损坏 / 手改 / 存储被禁四条分支，不用 mock 全局对象
+const mkStore63 = () => {
+  const map = new Map();
+  return {
+    map,
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => { map.set(k, v); },
+    removeItem: (k) => { map.delete(k); },
+  };
+};
+const now63 = () => 1_700_000_000_000;
+
+const store63 = mkStore63();
+assert.equal(
+  S.saveRememberedLogin({ wechatId: 'catpaw01', password: 'pass1234' }, { store: store63, now: now63 }),
+  true,
+  '记住账号密码须写入成功',
+);
+const back63 = S.readRememberedLogin({ store: store63, now: now63 });
+assert.equal(back63?.wechatId, 'catpaw01', '下次进登录页须能读回账号');
+assert.equal(back63?.password, 'pass1234', '勾了「账号密码」就要连密码一起填，只填账号等于没做到「不用重新输入」');
+assert.equal(back63?.savedAt, now63(), '写入时间戳供过期判断，不能用「最后一次登录时间」');
+
+// 过期：半年后自动失效，并且顺手删掉，不让过期数据一直躺在本地
+const afterTtl = () => now63() + (S.REMEMBERED_LOGIN_TTL_DAYS + 1) * 24 * 3600 * 1000;
+assert.equal(S.readRememberedLogin({ store: store63, now: afterTtl }), null, '超过有效期须当作没记住');
+assert.equal(store63.map.size, 0, '过期数据须顺手删除，而不是每次进登录页都读一遍无效数据');
+
+// 损坏数据 / 手改字段：localStorage 用户可编辑，坏数据要当「没记住」而不是白屏
+const broken63 = mkStore63();
+broken63.setItem(S.REMEMBERED_LOGIN_KEY, '{not json');
+assert.equal(S.readRememberedLogin({ store: broken63 }), null, '坏 JSON 须被吞掉');
+assert.equal(broken63.map.size, 0, '解析失败的记录也要清掉');
+const tampered63 = mkStore63();
+tampered63.setItem(S.REMEMBERED_LOGIN_KEY, JSON.stringify({ password: 'x', savedAt: Date.now() }));
+assert.equal(S.readRememberedLogin({ store: tampered63 }), null, '缺微信号的记录不合 schema，须当没记住');
+
+// 时钟回拨：savedAt 在未来时不可信，否则把有效期无限拉长
+const future63 = mkStore63();
+future63.setItem(S.REMEMBERED_LOGIN_KEY, JSON.stringify({ wechatId: 'a', password: 'b', savedAt: 2_000_000_000_000 }));
+assert.equal(S.readRememberedLogin({ store: future63, now: () => 1_000_000_000_000 }), null,
+  '系统时间被改早时须按过期处理，不能反过来延长记住的有效期');
+
+// 存储被禁用（隐私模式）：读不到当没记住、写不下返回 false，登录本身不能因此中断
+const throwing63 = {
+  getItem() { throw new Error('SecurityError'); },
+  setItem() { throw new Error('QuotaExceededError'); },
+  removeItem() { throw new Error('SecurityError'); },
+};
+assert.equal(S.readRememberedLogin({ store: throwing63 }), null, '隐私模式读失败要降级成「没记住」');
+assert.equal(S.saveRememberedLogin({ wechatId: 'a', password: 'b' }, { store: throwing63 }), false,
+  '存不下要返回 false：不能让用户因为存不了密码而登不进去');
+S.clearRememberedLogin(throwing63); // 不抛即可
+
+// 只记账号不记密码也是合法状态（部分用户不愿意存密码）
+const accountOnly63 = mkStore63();
+S.saveRememberedLogin({ wechatId: 'catpaw02', password: '' }, { store: accountOnly63, now: now63 });
+assert.equal(S.readRememberedLogin({ store: accountOnly63, now: now63 })?.password, '', '密码允许为空串');
+S.clearRememberedLogin(accountOnly63);
+assert.equal(S.readRememberedLogin({ store: accountOnly63, now: now63 }), null, '取消勾选须立刻抹掉');
+
+// Node 里没有 localStorage：适配器要返回 null 而不是抛错
+assert.equal(typeof S.localStorageAvailable(), 'boolean');
+assert.equal(S.browserRememberStore(), null, '无 localStorage 环境须返回 null 供 UI 置灰勾选框');
+
+const cred63 = read('packages/shared/src/session/credential.ts');
+assert.ok(!cred63.includes('document.cookie'),
+  '记住账号密码只存用户自己的登录信息，不能去读写 Cookie（会话凭证走 HttpOnly，JS 本来就拿不到）');
+assert.ok(cred63.includes("REMEMBERED_LOGIN_KEY = 'photo_remembered_login_v1'"),
+  '存储键名带版本号：将来格式变了旧数据自然失效，而不是炸在读端');
+assert.ok(read('packages/shared/src/session/index.ts').includes("export * from './credential'"),
+  'shared/session 子路径须导出凭证记忆模块，两端才能共用一套规则');
+
+const webLogin63 = read('apps/web/src/views/LoginView.vue');
+const adminLogin63 = read('apps/admin/src/views/LoginView.vue');
+for (const [name63, src63] of [['前台', webLogin63], ['后台', adminLogin63]]) {
+  assert.ok(src63.includes('记住账号密码'), `${name63}登录页须有「记住账号密码」勾选`);
+  assert.ok(src63.includes('readRememberedLogin') && src63.includes('saveRememberedLogin')
+    && src63.includes('clearRememberedLogin'),
+    `${name63}: 读/写/清三个动作都要接上，否则会出现「关了勾选密码还在」的中间态`);
+  assert.ok(src63.includes('persistRemembered'),
+    `${name63}: 登录成功要按勾选状态补落一次，否则勾选后才输入的密码记不住`);
+  assert.ok(src63.includes('仅限私人设备'),
+    `${name63}: 须写明勾选只适合私人设备，公共电脑勾了等于泄露密码`);
+  assert.ok(!src63.includes('localStorage.setItem('),
+    `${name63}: 页面不要直接碰 localStorage，存储细节留在 shared 里统一处理`);
+}
+assert.ok(webLogin63.indexOf('await api.auth.login') < webLogin63.indexOf('persistRemembered();'),
+  '前台须在登录成功后再落一次记住的凭据');
+const rolesIdx63 = adminLogin63.indexOf('if (!caps.backendRoles.length)');
+assert.ok(rolesIdx63 > 0 && adminLogin63.indexOf('persistRemembered();') > rolesIdx63,
+  '后台要等角色校验通过才记住：非后台账号记住了下次也是白填一次');
+assert.ok(webLogin63.includes("mode === 'login'"),
+  '前台记住勾选只在登录模式出现：注册时填的是新密码，记住了下次会拿它去登录');
+
+assert.ok(read('apps/web/src/views/ChangePasswordView.vue').includes('clearRememberedLogin'),
+  '改密成功后须清掉记住的旧密码，否则下次登录必然失败一次还多记一次失败次数');
+const settings63 = read('apps/web/src/views/SettingsView.vue');
+assert.ok(settings63.includes('clearRememberedLogin'), '注销账号后须清掉记住的凭据（账号已经不存在了）');
+const logoutBody63 = settings63.match(/async function logout\(\)[^{]*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+assert.ok(logoutBody63.length > 0, '退出登录函数须可定位');
+assert.ok(!logoutBody63.includes('clearRememberedLogin'),
+  '退出登录刻意不清记住的账号密码：勾了就是为了下次不用重输，退出一次就抹掉等于把功能废掉');
+
+console.log(`VERIFY_OK: 63 组断言通过（角色边界/导入/Mock/三块图区/模特独立建档/时段冲突/枚举对齐/邀请码/多名额/手机号移除/会员授予/图片上传/乱码修复/图片诊断/编辑弹窗回填/调账一步化/重置密码/3001修复/改密与强制改密/退款资金链与协议与限流/投票开放与状态回填/投票解耦与流水与报名展示/海报导出与二维码配置/网站与客服二维码/海报标题配置/前台双 Tab 与截止只读/优惠券/积分化与协议同意/注册隐藏与退款场次与权限日志/手动录入与后台易用性/后台整体优化/下拉选人与默认值与时段名额与导出/赠送积分/报名来源与退款渠道/投票图片灯箱/人工报名门槛/模特身高三围会员可见/场景库/会话延长与无操作提示/列表行内门槛与客户端票数手动刷新/投票直接关联模特与全系统去会员诱导/投票结果缩略图与名额名单弹窗/后台自助改密/场次模特照片取自模特库/海报设计器与版式持久化/双模特各自照片与服装/部署打包路径/工程化与真分页/昵称必显/幂等重放与冲突详情透传/普通用户待支付流程/近期排序与游客信息隐藏/取消后收款拦截与线下退款提示/每场人数比/海报多配色与设计器工作台/场次高度自适应与溢出修复/文字排版与效果与锁定及三栏布局/后台取消不受取消窗口限制/同场次内更换时间段/记住账号密码；DDL ${tables.length} 表 / 种子 ${seedTables.length} 表一致；双端能力名对齐`);
