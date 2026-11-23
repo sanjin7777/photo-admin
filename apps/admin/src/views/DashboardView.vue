@@ -68,7 +68,8 @@ onMounted(async () => {
       unpaid: regPage.list.filter((r) => r.paymentStatus === 'UNPAID').length,
       // 只统计「待审核」，已退款/已驳回的不算待办，否则永远清不掉
       refunds: refundPage.list.filter((r) => r.status === 'REQUESTED').length,
-      openEvents: eventPage.list.filter((e) => e.status === 'REGISTRATION_OPEN').length,
+      // 用 displayStatus：status 是手工字段，办完的场次会一直算作「报名中」
+      openEvents: eventPage.list.filter((e) => e.displayStatus === 'REGISTRATION_OPEN').length,
     };
   } catch (e) {
     ui.notify(e instanceof Error ? e.message : '加载失败');

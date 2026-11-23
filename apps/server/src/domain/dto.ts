@@ -27,6 +27,7 @@ import type {
 import type { BackendRole, EventVisibility, MemberLevel, PaidLevel } from '@photo/shared';
 import type { CouponDto } from '@photo/shared';
 import { fromSqlDateTime } from '../utils/datetime';
+import { displayEventStatusOf } from './policy';
 
 const iso = (v: Date | string | null): string =>
   v == null ? new Date(0).toISOString() : fromSqlDateTime(v as Date | string).toISOString();
@@ -167,6 +168,19 @@ export function eventDtoOf(
   const totalUsed = normalSorted.length
     ? normalSorted.reduce((s, x) => s + x.capacityUsed, 0)
     : Number(r.capacity_used);
+  /**
+   * 场次起止以时段为准备（时段可增删，events 上的 start_at/end_at 只是冗余快照）。
+   * 展示状态按这两个值 + 报名截止时间现算，理由见 displayEventStatusOf 的注释：
+   * events.status 没有自动推进机制，办完的场次会永远停在「报名中」。
+   */
+  const startAtIso = first ? first.startAt : iso(r.start_at);
+  const endAtIso = last ? last.endAt : iso(r.end_at);
+  const displayStatus = displayEventStatusOf({
+    status: r.status,
+    registrationCloseAt: iso(r.registration_close_at),
+    startAt: startAtIso,
+    endAt: endAtIso,
+  }) as EventDto['status'];
 
   return {
     id: String(r.id), title: r.title, subtitle: r.subtitle ?? null,
@@ -195,15 +209,15 @@ export function eventDtoOf(
     })),
     sceneId: r.scene_id ? String(r.scene_id) : null,
     registrationOpenAt: iso(r.registration_open_at), registrationCloseAt: iso(r.registration_close_at),
-    startAt: first ? first.startAt : iso(r.start_at),
-    endAt: last ? last.endAt : iso(r.end_at),
+    startAt: startAtIso,
+    endAt: endAtIso,
     visibility: r.visibility,
     registerMinLevel: (r.register_min_level ?? 'NONE') as MemberLevel,
     feeCent: publicPrice ? publicPrice.priceCent : Number(r.fee_cent),
     capacity: totalCapacity, capacityUsed: totalUsed,
     allowCoupon: Boolean(r.allow_coupon),
     refundPolicy: r.refund_policy ?? { freeCancelBeforeHours: 24, feeRatio: 0 },
-    status: r.status as EventDto['status'], version: Number(r.version),
+    status: r.status as EventDto['status'], displayStatus, version: Number(r.version),
     sessions: sorted, prices,
     createdAt: iso(r.created_at), updatedAt: iso(r.updated_at),
   };

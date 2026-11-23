@@ -304,6 +304,16 @@ export interface EventDto extends Timestamps {
   allowCoupon: boolean;
   refundPolicy: RefundPolicy;
   status: EventStatus;
+  /**
+   * 按时间口径推导出的展示状态，供后台列表、驾驶舱计数与筛选使用。
+   *
+   * `status` 是手工字段：发布后就停在 REGISTRATION_OPEN，没有定时任务推进，
+   * 于是办完的场次在后台一直显示「报名中」。`displayStatus` 不改库、只按
+   * `registrationCloseAt / startAt / endAt` 与当前时间现算，DRAFT 与
+   * CANCELLED 原样保留（人的意志优先）。前台本来就用 `registrationCloseAt`
+   * 自行判断，故那里可以继续用 `status`。
+   */
+  displayStatus: EventStatus;
   version: number;
   sessions: EventSessionDto[];
   prices: EventPriceDto[];

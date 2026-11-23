@@ -169,6 +169,48 @@ export function voteWindowOpen(openAt: string, closeAt: string, now: Date = new 
   return t >= parseUtc(openAt) && t < parseUtc(closeAt);
 }
 
+/* ---------------- 场次状态的「时间口径」推导 ---------------- */
+
+/**
+ * 场次的展示状态。
+ *
+ * 为什么需要它：`events.status` 是一个**纯手工字段**——发布时置为
+ * REGISTRATION_OPEN，之后 REGISTRATION_CLOSED → ONGOING → FINISHED 这条链
+ * 从来没有任何代码推进（没有定时任务，也没有读路径回填）。于是只要运营
+ * 不发「取消」，一场去年办完的活动在后台永远显示「报名中」，看板上
+ * 「N 个报名中」也永远虚高。
+ *
+ * 这不影响能不能报名——`decideRegistration` 自己会按 registration_close_at
+ * 与时段 start_at 拦人（BIZ_CODES.EVENT_NOT_OPEN），状态的展示滞后只是
+ * 误导运营。所以这里做的是**展示层推导**：不改库、不改写接口，只在
+ * DTO 里下发一个按时间算出来的 displayStatus，前端渲染与筛选都用它。
+ *
+ * 两条不推导的例外：
+ * - DRAFT / CANCELLED：这两个是人的意志（还没发布 / 主动取消），时间推不动。
+ * - PUBLISHED（已发布未开报）：恢复取消时按窗口二分出来的中间态，时间到了
+ *   就直接推进到下一个真实阶段，否则后台会留一个「已发布」而实际已在收人。
+ */
+export interface EventStatusTimingInput {
+  /** 库里存的原始状态 */
+  status: string;
+  registrationCloseAt: string;
+  startAt: string;
+  endAt: string;
+}
+
+export function displayEventStatusOf(input: EventStatusTimingInput, now: Date = new Date()): string {
+  const { status } = input;
+  // 人的意志优先：草稿没发布、已取消就是已取消，都不能被时间改写
+  if (status === 'DRAFT' || status === 'CANCELLED') return status;
+  const t = now.getTime();
+  if (t >= parseUtc(input.endAt)) return 'FINISHED';
+  if (t >= parseUtc(input.startAt)) return 'ONGOING';
+  if (t >= parseUtc(input.registrationCloseAt)) return 'REGISTRATION_CLOSED';
+  // 还没到报名截止：能报就是报名中；PUBLISHED 这种中间态也一并归到报名中，
+  // 免得后台出现一个「已发布」而实际正在收人的场次让人以为不能报
+  return 'REGISTRATION_OPEN';
+}
+
 /* ---------------- 同场次内更换时间段 ---------------- */
 
 /**

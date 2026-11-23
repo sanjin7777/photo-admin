@@ -793,8 +793,9 @@ async function saveQr(): Promise<void> {
             <td class="px-3 py-2.5 text-slate-600">{{ e.capacityUsed }}/{{ e.capacity }}</td>
             <td class="px-3 py-2.5 font-medium text-slate-900">{{ points(e.feeCent) }}</td>
             <td class="whitespace-nowrap px-3 py-2.5">
-              <span class="rounded-full px-2 py-0.5 text-xs" :class="metaOf(EVENT_STATUS, e.status).cls">
-                {{ metaOf(EVENT_STATUS, e.status).label }}
+              <!-- 用 displayStatus 而非 status：status 是手工字段，办完的场次会一直停在「报名中」 -->
+              <span class="rounded-full px-2 py-0.5 text-xs" :class="metaOf(EVENT_STATUS, e.displayStatus).cls">
+                {{ metaOf(EVENT_STATUS, e.displayStatus).label }}
               </span>
             </td>
             <td class="px-3 py-2.5 text-right whitespace-nowrap">
@@ -830,7 +831,7 @@ async function saveQr(): Promise<void> {
             </p>
             <div class="mt-1.5 flex items-center gap-1.5">
               <span class="rounded-full px-1.5 py-0.5 text-[11px]" :class="metaOf(VISIBILITY, e.visibility).cls">{{ metaOf(VISIBILITY, e.visibility).label }}</span>
-              <span class="rounded-full px-1.5 py-0.5 text-[11px]" :class="metaOf(EVENT_STATUS, e.status).cls">{{ metaOf(EVENT_STATUS, e.status).label }}</span>
+              <span class="rounded-full px-1.5 py-0.5 text-[11px]" :class="metaOf(EVENT_STATUS, e.displayStatus).cls">{{ metaOf(EVENT_STATUS, e.displayStatus).label }}</span>
               <span class="text-xs font-medium text-slate-900">{{ points(e.feeCent) }}</span>
             </div>
             <div class="mt-2 flex items-center gap-2">

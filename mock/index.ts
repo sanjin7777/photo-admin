@@ -16,7 +16,7 @@ import { couponDiscountOf } from '../packages/shared/src/schemas/coupon';
 import { LEGAL_VERSION } from '../packages/shared/src/legal';
 import {
   ACCOUNTS, ALL_EVENTS, AUDIT_LOGS, COUPONS, EVENT_PUBLIC, EVENT_SVIP, IMPORT_PREVIEW_ROWS, MODELS,
-  PERMISSION_LOGS, POSTER_SETTINGS, REFUNDS, REGISTRATIONS, SCENES, VOTE_DRAFT, VOTE_OPEN, VOTE_PUBLISHED, VOTE_VOTERS, mockUserOf,
+  PERMISSION_LOGS, POSTER_SETTINGS, REFUNDS, REGISTRATIONS, SCENES, VOTE_DRAFT, VOTE_OPEN, VOTE_PUBLISHED, VOTE_VOTERS, mockDisplayStatusOf, mockUserOf,
   type MockAccount,
 } from './data';
 
@@ -166,6 +166,11 @@ function publicEventOf(ev: typeof EVENT_PUBLIC, acc: MockAccount | null): typeof
     : (model ? [model] : []);
   return { ...ev, model, models } as typeof EVENT_PUBLIC;
 }
+
+/**
+ * 推导「展示状态」，与后端 `displayEventStatusOf` 同规则（实现放在 data.ts，
+ * 供种子数据与路由共用，避免两处各写一份分支顺序写反）。
+ */
 
 /** 报名门槛（点2）：可见性已在 visibleEvents 过滤，这里只判 registerMinLevel */
 function registerGateReason(ev: typeof EVENT_PUBLIC, acc: MockAccount | null): number | null {
@@ -920,8 +925,10 @@ export async function mockHandler(req: IncomingMessage, res: ServerResponse): Pr
     const status = (url.searchParams.get('status') ?? '').trim();
     const visibility = (url.searchParams.get('visibility') ?? '').trim();
     const kw = (url.searchParams.get('keyword') ?? '').trim().toLowerCase();
+    // 筛选按「展示状态」而不是手工 status，否则筛「已结束」永远查不到东西
     const rows = ALL_EVENTS
-      .filter((e) => !status || e.status === status)
+      .map((e) => ({ ...e, displayStatus: mockDisplayStatusOf(e) }))
+      .filter((e) => !status || e.displayStatus === status)
       .filter((e) => !visibility || e.visibility === visibility)
       .filter((e) => !kw || e.title.toLowerCase().includes(kw) || String(e.venue ?? '').toLowerCase().includes(kw));
     json(res, pageArgs(url, rows));

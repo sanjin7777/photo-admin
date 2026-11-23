@@ -2662,4 +2662,59 @@ assert.ok(logoutBody63.length > 0, '退出登录函数须可定位');
 assert.ok(!logoutBody63.includes('clearRememberedLogin'),
   '退出登录刻意不清记住的账号密码：勾了就是为了下次不用重输，退出一次就抹掉等于把功能废掉');
 
-console.log(`VERIFY_OK: 63 组断言通过（角色边界/导入/Mock/三块图区/模特独立建档/时段冲突/枚举对齐/邀请码/多名额/手机号移除/会员授予/图片上传/乱码修复/图片诊断/编辑弹窗回填/调账一步化/重置密码/3001修复/改密与强制改密/退款资金链与协议与限流/投票开放与状态回填/投票解耦与流水与报名展示/海报导出与二维码配置/网站与客服二维码/海报标题配置/前台双 Tab 与截止只读/优惠券/积分化与协议同意/注册隐藏与退款场次与权限日志/手动录入与后台易用性/后台整体优化/下拉选人与默认值与时段名额与导出/赠送积分/报名来源与退款渠道/投票图片灯箱/人工报名门槛/模特身高三围会员可见/场景库/会话延长与无操作提示/列表行内门槛与客户端票数手动刷新/投票直接关联模特与全系统去会员诱导/投票结果缩略图与名额名单弹窗/后台自助改密/场次模特照片取自模特库/海报设计器与版式持久化/双模特各自照片与服装/部署打包路径/工程化与真分页/昵称必显/幂等重放与冲突详情透传/普通用户待支付流程/近期排序与游客信息隐藏/取消后收款拦截与线下退款提示/每场人数比/海报多配色与设计器工作台/场次高度自适应与溢出修复/文字排版与效果与锁定及三栏布局/后台取消不受取消窗口限制/同场次内更换时间段/记住账号密码；DDL ${tables.length} 表 / 种子 ${seedTables.length} 表一致；双端能力名对齐`);
+/* ---------- 第 64 组：场次「展示状态」按时间推导 ---------- */
+// 背景：events.status 是手工字段，发布之后没有任何代码推进它，于是过了开演日
+// 后台还挂着「报名中」。修法是展示层推导，不动库、不动手写状态。
+const dispBase = {
+  status: 'REGISTRATION_OPEN',
+  registrationCloseAt: '2026-11-20T00:00:00.000Z',
+  startAt: '2026-11-21T10:00:00.000Z',
+  endAt: '2026-11-21T18:00:00.000Z',
+};
+const at64 = (iso) => new Date(iso);
+const disp64 = (over = {}, now = '2026-11-19T00:00:00.000Z') =>
+  S.displayEventStatusOf({ ...dispBase, ...over }, at64(now));
+
+// 报名截止前：能报就是报名中
+assert.equal(disp64({}, '2026-11-19T00:00:00.000Z'), 'REGISTRATION_OPEN', '未到报名截止须是报名中');
+// 过了报名截止但还没开演：报名截止
+assert.equal(disp64({}, '2026-11-20T12:00:00.000Z'), 'REGISTRATION_CLOSED', '过了报名截止须显示报名截止');
+// 开演之后、结束之前：进行中
+assert.equal(disp64({}, '2026-11-21T12:00:00.000Z'), 'ONGOING', '开演未结束须显示进行中');
+// 结束之后：已结束（用户报的 bug 就是这一档没生效）
+assert.equal(disp64({}, '2026-11-22T00:00:00.000Z'), 'FINISHED', '过了结束时间须显示已结束');
+// 边界：正好等于 endAt 算结束，正好等于 startAt 算进行中（与后端 SQL 的 <= / > 严格对齐）
+assert.equal(disp64({}, '2026-11-21T18:00:00.000Z'), 'FINISHED', '时刻相等按已结束，与 SQL end_at <= now 一致');
+assert.equal(disp64({}, '2026-11-21T10:00:00.000Z'), 'ONGOING', '时刻相等按进行中，与 SQL start_at <= now 一致');
+// 人的意志优先：草稿与已取消不被时间改写
+assert.equal(disp64({ status: 'DRAFT' }, '2027-01-01T00:00:00.000Z'), 'DRAFT', '草稿即便过了日期也还是草稿');
+assert.equal(disp64({ status: 'CANCELLED' }, '2027-01-01T00:00:00.000Z'), 'CANCELLED', '已取消不能被时间改回已结束');
+// PUBLISHED 是「恢复取消」时的中间态，时间到了要归到真实阶段，不能停在「已发布」
+assert.equal(disp64({ status: 'PUBLISHED' }, '2026-11-19T00:00:00.000Z'), 'REGISTRATION_OPEN',
+  '已发布未截止须归入报名中，否则后台会出现「已发布」却在收人的场次');
+
+const policy64 = read('apps/server/src/domain/policy.ts');
+assert.ok(policy64.includes('export function displayEventStatusOf'), '推导函数放在 policy 层，供 DTO 与 verify 共用');
+assert.ok(read('packages/shared/src/types/domain.ts').includes('displayStatus: EventStatus'),
+  'EventDto 须下发 displayStatus：前端不能自己按时间算一份，否则两端迟早漂移');
+const dto64 = read('apps/server/src/domain/dto.ts');
+assert.ok(dto64.includes('displayEventStatusOf'), 'DTO 出口须填充 displayStatus（唯一脱敏与派生出口）');
+const events64 = read('apps/server/src/modules/events.module.ts');
+assert.ok(events64.includes('function displayStatusClause'), '后台列表筛选须把推导翻译成 SQL，否则筛「已结束」永远查不到');
+assert.ok(events64.includes("const live = \"status NOT IN ('DRAFT','CANCELLED')\""),
+  '筛选须排除草稿与已取消，否则未发布的草稿会被算成已结束');
+assert.ok(events64.includes('paginatedOf([], 0, page, pageSize)'),
+  '筛不可能出现的状态（如已发布）要返回空页，不能退化成不过滤');
+const eventsView64 = read('apps/admin/src/views/EventsView.vue');
+assert.ok(!eventsView64.includes('metaOf(EVENT_STATUS, e.status)'),
+  '后台徽章不能再读手工 status，否则过了日期仍显示报名中');
+assert.ok(eventsView64.includes('metaOf(EVENT_STATUS, e.displayStatus)'), '后台徽章改读 displayStatus');
+assert.ok(read('apps/admin/src/views/DashboardView.vue').includes("e.displayStatus === 'REGISTRATION_OPEN'"),
+  '驾驶舱「N 个报名中」须按推导状态计数，否则报一个永远为 0 或虚高的数');
+// mock 与真实后端同口径：两边分支顺序不一致时演示环境会「看起来修好了」
+assert.ok(read('mock/data.ts').includes('export function mockDisplayStatusOf'), 'mock 须镜像推导规则');
+const mock64 = read('mock/index.ts');
+assert.ok(mock64.includes('displayStatus: mockDisplayStatusOf(e)'), 'mock 后台列表须回填 displayStatus');
+assert.ok(mock64.includes('!status || e.displayStatus === status'), 'mock 筛选须按推导状态，不能按手工 status');
+
+console.log(`VERIFY_OK: 64 组断言通过（角色边界/导入/Mock/三块图区/模特独立建档/时段冲突/枚举对齐/邀请码/多名额/手机号移除/会员授予/图片上传/乱码修复/图片诊断/编辑弹窗回填/调账一步化/重置密码/3001修复/改密与强制改密/退款资金链与协议与限流/投票开放与状态回填/投票解耦与流水与报名展示/海报导出与二维码配置/网站与客服二维码/海报标题配置/前台双 Tab 与截止只读/优惠券/积分化与协议同意/注册隐藏与退款场次与权限日志/手动录入与后台易用性/后台整体优化/下拉选人与默认值与时段名额与导出/赠送积分/报名来源与退款渠道/投票图片灯箱/人工报名门槛/模特身高三围会员可见/场景库/会话延长与无操作提示/列表行内门槛与客户端票数手动刷新/投票直接关联模特与全系统去会员诱导/投票结果缩略图与名额名单弹窗/后台自助改密/场次模特照片取自模特库/海报设计器与版式持久化/双模特各自照片与服装/部署打包路径/工程化与真分页/昵称必显/幂等重放与冲突详情透传/普通用户待支付流程/近期排序与游客信息隐藏/取消后收款拦截与线下退款提示/每场人数比/海报多配色与设计器工作台/场次高度自适应与溢出修复/文字排版与效果与锁定及三栏布局/后台取消不受取消窗口限制/同场次内更换时间段/记住账号密码/已结束场次展示状态；DDL ${tables.length} 表 / 种子 ${seedTables.length} 表一致；双端能力名对齐`);

@@ -1060,12 +1060,47 @@ export function mountEvents(app: Express): void {
 
   const admin = Router();
   admin.use(authenticate, requireCapabilities('admin:event:write'));
+  /**
+   * 后台列表按「展示状态」筛选。
+   *
+   * `events.status` 是手工字段（发布后不再自动推进），直接 `status = ?` 筛
+   * 「已结束」会永远查不到东西。这里把 displayEventStatusOf 的分支翻译成 SQL
+   * 条件，保证列表筛选与行内徽章、驾驶舱计数三处口径完全一致。
+   * 时间段与 events.start_at / end_at 恒等（已核对全库无偏差），可直接用列参与比较。
+   */
+  function displayStatusClause(status: string, now: string): { sql: string; params: string[] } | null {
+    if (status === 'DRAFT' || status === 'CANCELLED') {
+      // 这两个是人的意志，时间推不动，按原值精确匹配
+      return { sql: 'status = ?', params: [status] };
+    }
+    // 其余状态都要求「不是草稿也不是已取消」，否则未发布的草稿会被算成已结束
+    const live = "status NOT IN ('DRAFT','CANCELLED')";
+    if (status === 'FINISHED') return { sql: `(${live} AND end_at <= ?)`, params: [now] };
+    if (status === 'ONGOING') return { sql: `(${live} AND end_at > ? AND start_at <= ?)`, params: [now, now] };
+    if (status === 'REGISTRATION_CLOSED') {
+      return { sql: `(${live} AND end_at > ? AND start_at > ? AND registration_close_at <= ?)`, params: [now, now, now] };
+    }
+    if (status === 'REGISTRATION_OPEN') {
+      return { sql: `(${live} AND end_at > ? AND start_at > ? AND registration_close_at > ?)`, params: [now, now, now] };
+    }
+    // PUBLISHED 在推导后不可能出现（只剩「还没到截止」这一种落点，已归入报名中）
+    return null;
+  }
   admin.get('/', validateQuery(adminEventListQuerySchema), asyncHandler(async (req, res) => {
     const { page, pageSize, offset } = pageArgsOf(req.query as { page?: number; pageSize?: number });
     const { status, visibility, keyword } = req.query as AdminEventListQuery;
     const conds: string[] = ['deleted_at IS NULL'];
     const params: string[] = [];
-    if (status) { conds.push('status = ?'); params.push(status); }
+    if (status) {
+      const clause = displayStatusClause(status, toSqlDateTime());
+      // 筛一个不可能出现的状态（如已发布）就返回空页，不要退化成「不过滤」
+      if (!clause) {
+        sendOk(res, paginatedOf([], 0, page, pageSize));
+        return;
+      }
+      conds.push(clause.sql);
+      params.push(...clause.params);
+    }
     if (visibility) { conds.push('visibility = ?'); params.push(visibility); }
     if (keyword) { conds.push('(title LIKE ? OR venue LIKE ?)'); params.push(`%${keyword}%`, `%${keyword}%`); }
     const where = `WHERE ${conds.join(' AND ')}`;

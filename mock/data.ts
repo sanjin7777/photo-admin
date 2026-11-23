@@ -15,6 +15,26 @@ const iso = (offsetDays: number, hour = 10, minute = 0): string => {
   return d.toISOString();
 };
 
+/**
+ * 推导「展示状态」，分支顺序与后端 `displayEventStatusOf` 一字不差。
+ * `status` 是手工字段，发布后没有任何代码推进它，所以列表徽章、筛选、驾驶舱计数
+ * 都必须看时间；否则过了开演日仍显示「报名中」（2026-11-23 修）。
+ */
+export function mockDisplayStatusOf(ev: {
+  status: string; registrationCloseAt: string; startAt: string; endAt: string;
+}): string {
+  // 人的意志优先：草稿没发布、已取消就是已取消，时间改不动它们
+  if (ev.status === 'DRAFT' || ev.status === 'CANCELLED') return ev.status;
+  const now = Date.now();
+  const start = new Date(ev.startAt).getTime();
+  const end = new Date(ev.endAt).getTime();
+  const close = new Date(ev.registrationCloseAt).getTime();
+  if (Number.isFinite(end) && now >= end) return 'FINISHED';
+  if (Number.isFinite(start) && now >= start) return 'ONGOING';
+  if (Number.isFinite(close) && now >= close) return 'REGISTRATION_CLOSED';
+  return 'REGISTRATION_OPEN';
+}
+
 export interface MockAccount {
   id: string;
   wechatId: string;
