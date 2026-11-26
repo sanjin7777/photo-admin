@@ -9,6 +9,7 @@ import { api } from '../api';
 import { useUiStore } from '../stores/ui';
 import { useSessionStore } from '../stores/session';
 import ImageUploader from '../components/ImageUploader.vue';
+import ImageThumb from '../components/ImageThumb.vue';
 import ResponsiveTable from '../components/ResponsiveTable.vue';
 import AppPagination from '../components/AppPagination.vue';
 import { SOCIAL_PLATFORM, personLabel } from '../utils/labels';
@@ -110,9 +111,11 @@ const modelRows = computed(() => models.value.map((m) => ({
   socialCount: m.socialAccounts.length,
   socialAccounts: m.socialAccounts,
   portrait: PORTRAIT_LABEL[m.portraitAuthStatus] ?? m.portraitAuthStatus,
+  photoUrls: m.photoUrls ?? [],
 })));
 
 const modelColumns = [
+  { key: 'photos', label: '照片', width: 120 },
   { key: 'stageName', label: '模特名' },
   { key: 'bound', label: '绑定账号' },
   { key: 'social', label: '社交账号' },
@@ -257,7 +260,16 @@ const selectableUsers = computed(() => {
 
     <ResponsiveTable :rows="modelRows" :columns="modelColumns" :show-toolbar="false" empty-text="还没有模特档案">
       <template #cell="{ row, column }">
-        <template v-if="column.key === 'stageName'">
+        <template v-if="column.key === 'photos'">
+          <div v-if="(row.photoUrls as string[]).length" class="flex justify-end gap-1 md:justify-start">
+            <ImageThumb :urls="row.photoUrls as string[]" :index="0" />
+            <span v-if="(row.photoUrls as string[]).length > 1" class="self-center text-xs text-slate-500">
+              {{ (row.photoUrls as string[]).length }} 张
+            </span>
+          </div>
+          <span v-else class="text-xs text-slate-500">无</span>
+        </template>
+        <template v-else-if="column.key === 'stageName'">
           <p class="font-medium text-slate-900">{{ row.stageName }}</p>
           <p v-if="row.portfolioUrl" class="text-xs text-slate-500">有作品集</p>
         </template>

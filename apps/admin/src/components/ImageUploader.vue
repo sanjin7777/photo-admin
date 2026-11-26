@@ -120,10 +120,15 @@ function moveFirst(index: number): void {
 <template>
   <div @paste="onPaste">
     <div class="flex flex-wrap gap-2">
-      <!-- 已上传图片 -->
+      <!-- 已上传图片：点图看大图（运营要核对原图细节），底部条负责排序与删除 -->
       <div v-for="(url, i) in images()" :key="url + i"
         class="group relative h-24 w-24 overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
-        <img :src="url" alt="" class="h-full w-full object-cover" />
+        <el-image :src="url" :preview-src-list="images()" :initial-index="i" preview-teleported hide-on-click-modal
+          fit="cover" class="h-full w-full cursor-zoom-in">
+          <template #error>
+            <div class="flex h-full w-full items-center justify-center text-[11px] text-slate-400">失效</div>
+          </template>
+        </el-image>
         <span v-if="i === 0"
           class="absolute left-1 top-1 rounded bg-slate-900/70 px-1.5 py-0.5 text-[11px] text-white">封面</span>
         <div class="absolute inset-x-0 bottom-0 flex translate-y-full justify-between bg-slate-900/70 px-1 py-1 transition group-hover:translate-y-0">

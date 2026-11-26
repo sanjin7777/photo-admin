@@ -10,6 +10,7 @@ import { sceneUpsertSchema } from '@photo/shared';
 import { api } from '../api';
 import { useUiStore } from '../stores/ui';
 import ImageUploader from '../components/ImageUploader.vue';
+import ImageThumb from '../components/ImageThumb.vue';
 import ResponsiveTable from '../components/ResponsiveTable.vue';
 import AppPagination from '../components/AppPagination.vue';
 import { loadAllPages } from '../utils/loadAll';
@@ -211,8 +212,8 @@ async function remove(s: SceneDto): Promise<void> {
             </template>
             <template v-else-if="column.key === 'photos'">
               <div v-if="(row.photoUrls as string[]).length" class="flex justify-end gap-1 md:justify-start">
-                <img v-for="(u, i) in (row.photoUrls as string[]).slice(0, 3)" :key="i" :src="u" alt=""
-                  class="h-9 w-9 rounded object-cover ring-1 ring-slate-200" />
+                <ImageThumb v-for="(u, i) in (row.photoUrls as string[]).slice(0, 3)" :key="u + i"
+                  :urls="row.photoUrls as string[]" :index="i" />
                 <span v-if="(row.photoUrls as string[]).length > 3" class="self-center text-xs text-slate-500">
                   +{{ (row.photoUrls as string[]).length - 3 }}
                 </span>

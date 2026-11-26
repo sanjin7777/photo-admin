@@ -2762,4 +2762,49 @@ const dash65 = read('apps/admin/src/views/DashboardView.vue');
 assert.ok(dash65.includes("s.kind !== 'PROXY'"),
   '「近期场次」要排除代拍时段：代拍不是真的到店时段，列进去会显示成「代拍 · 余 12 位」误导排班');
 
-console.log(`VERIFY_OK: 65 组断言通过（角色边界/导入/Mock/三块图区/模特独立建档/时段冲突/枚举对齐/邀请码/多名额/手机号移除/会员授予/图片上传/乱码修复/图片诊断/编辑弹窗回填/调账一步化/重置密码/3001修复/改密与强制改密/退款资金链与协议与限流/投票开放与状态回填/投票解耦与流水与报名展示/海报导出与二维码配置/网站与客服二维码/海报标题配置/前台双 Tab 与截止只读/优惠券/积分化与协议同意/注册隐藏与退款场次与权限日志/手动录入与后台易用性/后台整体优化/下拉选人与默认值与时段名额与导出/赠送积分/报名来源与退款渠道/投票图片灯箱/人工报名门槛/模特身高三围会员可见/场景库/会话延长与无操作提示/列表行内门槛与客户端票数手动刷新/投票直接关联模特与全系统去会员诱导/投票结果缩略图与名额名单弹窗/后台自助改密/场次模特照片取自模特库/海报设计器与版式持久化/双模特各自照片与服装/部署打包路径/工程化与真分页/昵称必显/幂等重放与冲突详情透传/普通用户待支付流程/近期排序与游客信息隐藏/取消后收款拦截与线下退款提示/每场人数比/海报多配色与设计器工作台/场次高度自适应与溢出修复/文字排版与效果与锁定及三栏布局/后台取消不受取消窗口限制/同场次内更换时间段/记住账号密码/已结束场次展示状态/驾驶舱代拍容量与下拉瘦身；DDL ${tables.length} 表 / 种子 ${seedTables.length} 表一致；双端能力名对齐`);
+// ---------------- 66. 后台列表图片可放大 ----------------
+/*
+ * 用户报「模特管理和场景管理都没办法看到大图」。根因不是图挂了，是列表里只放了
+ * 36px 的 <img> 缩略图，运营核对长相 / 场景布置 / 海报封面时只能绕进编辑弹窗。
+ * 修法是抽一个 ImageThumb，用 el-image 自带的预览层（preview-src-list + preview-teleported），
+ * 不再自己写灯箱；preview-teleported 是必需的——缩略图大量出现在 el-dialog 里，
+ * 不 teleport 预览层会被弹窗的 overflow 裁掉。
+ */
+const thumb66 = read('apps/admin/src/components/ImageThumb.vue');
+assert.ok(thumb66.includes(':preview-src-list="urls"'),
+  '缩略图须能点开预览，否则 36px 的方块只够判断「有没有图」');
+assert.ok(thumb66.includes('preview-teleported'),
+  '预览层必须 teleport 到 body：缩略图常出现在弹窗内，不 teleport 会被弹窗 overflow 裁掉');
+assert.ok(thumb66.includes(':initial-index="index"'),
+  '打开预览要停在点的这张，而不是永远从第一张开始翻');
+assert.ok(thumb66.includes('cursor-zoom-in'), '缩略图须有可放大的光标提示，否则没人知道能点');
+assert.ok(thumb66.includes('#error') && thumb66.includes('fallback'),
+  '加载失败要有占位，不能让破图撑坏表格行高');
+assert.ok(!/<img /.test(thumb66), '缩略图走 el-image 即可，不要再手写 <img>');
+
+const scenes66 = read('apps/admin/src/views/ScenesView.vue');
+assert.ok(scenes66.includes("import ImageThumb from '../components/ImageThumb.vue'"),
+  '场景管理须接入缩略图组件');
+assert.ok(scenes66.includes('<ImageThumb') && scenes66.includes(':urls="row.photoUrls as string[]"'),
+  '场景照片列要能点开看大图（用户明确报了「场景管理没办法看到大图」）');
+assert.ok(!/class="h-9 w-9 rounded object-cover ring-1 ring-slate-200"/.test(scenes66),
+  '场景列表不能再留纯 <img> 缩略图，否则点了没反应');
+
+const models66 = read('apps/admin/src/views/ModelsView.vue');
+assert.ok(models66.includes("import ImageThumb from '../components/ImageThumb.vue'"),
+  '模特管理须接入缩略图组件');
+assert.ok(models66.includes("{ key: 'photos', label: '照片'"),
+  '模特列表要单独有「照片」列：过去只能在编辑弹窗里看到照片，列表里完全看不到');
+assert.ok(models66.includes('<ImageThumb :urls="row.photoUrls as string[]"'),
+  '模特照片要能点开看大图（用户明确报了「模特管理没办法看到大图」）');
+
+// 上传组件里的已上传缩略图同理：传完想核对一下原图，过去只能删了重传
+const uploader66 = read('apps/admin/src/components/ImageUploader.vue');
+assert.ok(uploader66.includes(':preview-src-list="images()"'),
+  '已上传图片也要能点开看大图，否则传完没法核对');
+assert.ok(uploader66.includes('preview-teleported'),
+  '上传组件的预览层同样要 teleport（它几乎总在弹窗里）');
+assert.ok(!/<img :src="url" alt="" class="h-full w-full object-cover" \/>/.test(uploader66),
+  '上传列表不能再留纯 <img>，否则点图没反应');
+
+console.log(`VERIFY_OK: 66 组断言通过（角色边界/导入/Mock/三块图区/模特独立建档/时段冲突/枚举对齐/邀请码/多名额/手机号移除/会员授予/图片上传/乱码修复/图片诊断/编辑弹窗回填/调账一步化/重置密码/3001修复/改密与强制改密/退款资金链与协议与限流/投票开放与状态回填/投票解耦与流水与报名展示/海报导出与二维码配置/网站与客服二维码/海报标题配置/前台双 Tab 与截止只读/优惠券/积分化与协议同意/注册隐藏与退款场次与权限日志/手动录入与后台易用性/后台整体优化/下拉选人与默认值与时段名额与导出/赠送积分/报名来源与退款渠道/投票图片灯箱/人工报名门槛/模特身高三围会员可见/场景库/会话延长与无操作提示/列表行内门槛与客户端票数手动刷新/投票直接关联模特与全系统去会员诱导/投票结果缩略图与名额名单弹窗/后台自助改密/场次模特照片取自模特库/海报设计器与版式持久化/双模特各自照片与服装/部署打包路径/工程化与真分页/昵称必显/幂等重放与冲突详情透传/普通用户待支付流程/近期排序与游客信息隐藏/取消后收款拦截与线下退款提示/每场人数比/海报多配色与设计器工作台/场次高度自适应与溢出修复/文字排版与效果与锁定及三栏布局/后台取消不受取消窗口限制/同场次内更换时间段/记住账号密码/已结束场次展示状态/驾驶舱代拍容量与下拉瘦身/后台列表图片可放大；DDL ${tables.length} 表 / 种子 ${seedTables.length} 表一致；双端能力名对齐`);
