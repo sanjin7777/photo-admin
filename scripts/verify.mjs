@@ -2709,6 +2709,17 @@ const eventsView64 = read('apps/admin/src/views/EventsView.vue');
 assert.ok(!eventsView64.includes('metaOf(EVENT_STATUS, e.status)'),
   '后台徽章不能再读手工 status，否则过了日期仍显示报名中');
 assert.ok(eventsView64.includes('metaOf(EVENT_STATUS, e.displayStatus)'), '后台徽章改读 displayStatus');
+// 手动录入 / 回避名单的场次下拉：只修列表徽章是不够的，这两个下拉照样会把办完的场次排在最前面
+const adminRegs64 = read('apps/admin/src/views/RegistrationsView.vue');
+assert.ok(!adminRegs64.includes('metaOf(EVENT_STATUS, e.status)'),
+  '手动录入与回避名单的场次下拉也要读 displayStatus，否则选项里一堆「报名中」的过去场次');
+assert.ok(adminRegs64.includes('e.displayStatus !== \'FINISHED\''),
+  '已结束的场次不该再能选：后台会接受草稿以外的场次，但它的时段全结束了，选完才发现下拉是空的');
+const dash64 = read('apps/admin/src/views/DashboardView.vue');
+assert.ok(!dash64.includes('metaOf(EVENT_STATUS, u.event.status)'),
+  '概览「近期场次」的状态徽章同样要读 displayStatus');
+assert.ok(dash64.includes("e.displayStatus !== 'FINISHED'"),
+  '「近期场次」须按 displayStatus 排除已结束，否则办完的场次会一直留在首页');
 assert.ok(read('apps/admin/src/views/DashboardView.vue').includes("e.displayStatus === 'REGISTRATION_OPEN'"),
   '驾驶舱「N 个报名中」须按推导状态计数，否则报一个永远为 0 或虚高的数');
 // mock 与真实后端同口径：两边分支顺序不一致时演示环境会「看起来修好了」

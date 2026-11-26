@@ -437,7 +437,10 @@ async function loadUserCoupons(): Promise<void> {
 }
 
 function eventSelectable(e: EventDto): boolean {
-  return e.status !== 'DRAFT' && e.status !== 'CANCELLED';
+  // 用 displayStatus 排除已结束：status 是手工字段，办完的场次会一直停在「报名中」，
+  // 光看 status 会让一个所有时段都已结束的场次仍然可点，选完才发现时段下拉是空的。
+  // 草稿与已取消在 displayStatus 里原样保留，不会被时间改写。
+  return e.displayStatus !== 'DRAFT' && e.displayStatus !== 'CANCELLED' && e.displayStatus !== 'FINISHED';
 }
 
 function sessionSelectable(s: EventDto['sessions'][number]): boolean {
@@ -1022,7 +1025,7 @@ async function exportCsv(): Promise<void> {
           <el-form-item label="场次" required>
             <el-select v-model="avoidEventId" placeholder="请选择场次" filterable class="!w-full">
               <el-option v-for="e in manualEvents" :key="e.id"
-                :label="`${e.title}（${metaOf(EVENT_STATUS, e.status).label}）`"
+                :label="`${e.title}（${metaOf(EVENT_STATUS, e.displayStatus).label}）`"
                 :value="e.id" :disabled="!eventSelectable(e)" />
             </el-select>
           </el-form-item>
@@ -1088,7 +1091,7 @@ async function exportCsv(): Promise<void> {
           <el-form-item label="场次" required>
             <el-select v-model="manualForm.eventId" placeholder="请选择场次" filterable class="!w-full">
               <el-option v-for="e in manualEvents" :key="e.id"
-                :label="`${e.title}（${metaOf(EVENT_STATUS, e.status).label}）`"
+                :label="`${e.title}（${metaOf(EVENT_STATUS, e.displayStatus).label}）`"
                 :value="e.id" :disabled="!eventSelectable(e)" />
             </el-select>
           </el-form-item>

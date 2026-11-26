@@ -38,7 +38,9 @@ const todos = computed(() => [
 /** 近期场次：只取还没结束的时段，按开始时间排，补足首页下半屏 */
 const upcoming = computed(() =>
   events.value
-    .filter((e) => e.status !== 'DRAFT' && e.status !== 'CANCELLED' && e.status !== 'FINISHED')
+    // 用 displayStatus 判「已结束」：status 是手工字段，办完的场次会一直停在「报名中」，
+    // 只按 status 过滤会把已经办完的场次排进「近期场次」。
+    .filter((e) => e.displayStatus !== 'DRAFT' && e.displayStatus !== 'CANCELLED' && e.displayStatus !== 'FINISHED')
     .flatMap((e) => e.sessions.map((s) => ({ event: e, session: s })))
     .filter((x) => new Date(x.session.endAt).getTime() >= Date.now())
     .sort((a, b) => +new Date(a.session.startAt) - +new Date(b.session.startAt))
@@ -150,8 +152,8 @@ onMounted(async () => {
             </p>
           </div>
           <div class="flex shrink-0 items-center gap-2">
-            <span class="whitespace-nowrap rounded-full px-2 py-0.5 text-xs" :class="metaOf(EVENT_STATUS, u.event.status).cls">
-              {{ metaOf(EVENT_STATUS, u.event.status).label }}
+            <span class="whitespace-nowrap rounded-full px-2 py-0.5 text-xs" :class="metaOf(EVENT_STATUS, u.event.displayStatus).cls">
+              {{ metaOf(EVENT_STATUS, u.event.displayStatus).label }}
             </span>
             <span class="whitespace-nowrap text-xs" :class="u.session.capacityUsed >= u.session.capacity ? 'text-rose-600' : 'text-slate-500'">
               {{ u.session.capacityUsed >= u.session.capacity ? '已满' : `余 ${u.session.capacity - u.session.capacityUsed} 位` }}
