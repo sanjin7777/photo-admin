@@ -170,23 +170,39 @@ const trend = computed<Bucket[]>(() => {
 const publishedEvents = computed(() =>
   events.value.filter((e) => e.status !== 'DRAFT' && e.status !== 'CANCELLED' && matchEvent(e.id)),
 );
+/**
+ * 只统计常规时段的容量。
+ * 代拍（kind = 'PROXY'）不限人数，它的 capacity 只是一个显示用的占位值（通常等于全场人数），
+ * 把它加进来会让满员率与「已满时段」都虚高——一场 12 人 + 代拍 12，会被算成 24 人。
+ * 服务端 eventDtoOf 汇总 capacity/capacityUsed 时也是同样口径，两边必须一致。
+ */
+const normalSessionsOf = (e: EventDto) => e.sessions.filter((s) => s.kind !== 'PROXY');
 const fillRows = computed(() =>
   publishedEvents.value
     .map((e) => {
-      const cap = e.sessions.reduce((s, x) => s + x.capacity, 0);
-      const used = e.sessions.reduce((s, x) => s + x.capacityUsed, 0);
+      const normal = normalSessionsOf(e);
+      const cap = normal.reduce((s, x) => s + x.capacity, 0);
+      const used = normal.reduce((s, x) => s + x.capacityUsed, 0);
       return { id: e.id, title: e.title, cap, used, pct: cap ? Math.round((used / cap) * 100) : 0 };
     })
     .sort((a, b) => b.pct - a.pct || b.used - a.used)
     .slice(0, 6),
 );
 const occupancy = computed(() => {
-  const cap = publishedEvents.value.reduce((s, e) => s + e.sessions.reduce((a, x) => a + x.capacity, 0), 0);
-  const used = publishedEvents.value.reduce((s, e) => s + e.sessions.reduce((a, x) => a + x.capacityUsed, 0), 0);
+  const cap = publishedEvents.value.reduce(
+    (s, e) => s + normalSessionsOf(e).reduce((a, x) => a + x.capacity, 0), 0,
+  );
+  const used = publishedEvents.value.reduce(
+    (s, e) => s + normalSessionsOf(e).reduce((a, x) => a + x.capacityUsed, 0), 0,
+  );
   return cap ? Math.round((used / cap) * 100) : 0;
 });
 const fullSessions = computed(() =>
-  publishedEvents.value.reduce((s, e) => s + e.sessions.filter((x) => x.capacityUsed >= x.capacity).length, 0),
+  // 代拍时段也是 capacityUsed >= capacity（0 >= 0 之外的占位值），
+  // 只筛常规时段才不会把「代拍已下单」算成「时段已满」。
+  publishedEvents.value.reduce(
+    (s, e) => s + normalSessionsOf(e).filter((x) => x.capacityUsed >= x.capacity).length, 0,
+  ),
 );
 
 /* ---------------- 分布 ---------------- */

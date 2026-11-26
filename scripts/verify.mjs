@@ -2728,4 +2728,38 @@ const mock64 = read('mock/index.ts');
 assert.ok(mock64.includes('displayStatus: mockDisplayStatusOf(e)'), 'mock 后台列表须回填 displayStatus');
 assert.ok(mock64.includes('!status || e.displayStatus === status'), 'mock 筛选须按推导状态，不能按手工 status');
 
-console.log(`VERIFY_OK: 64 组断言通过（角色边界/导入/Mock/三块图区/模特独立建档/时段冲突/枚举对齐/邀请码/多名额/手机号移除/会员授予/图片上传/乱码修复/图片诊断/编辑弹窗回填/调账一步化/重置密码/3001修复/改密与强制改密/退款资金链与协议与限流/投票开放与状态回填/投票解耦与流水与报名展示/海报导出与二维码配置/网站与客服二维码/海报标题配置/前台双 Tab 与截止只读/优惠券/积分化与协议同意/注册隐藏与退款场次与权限日志/手动录入与后台易用性/后台整体优化/下拉选人与默认值与时段名额与导出/赠送积分/报名来源与退款渠道/投票图片灯箱/人工报名门槛/模特身高三围会员可见/场景库/会话延长与无操作提示/列表行内门槛与客户端票数手动刷新/投票直接关联模特与全系统去会员诱导/投票结果缩略图与名额名单弹窗/后台自助改密/场次模特照片取自模特库/海报设计器与版式持久化/双模特各自照片与服装/部署打包路径/工程化与真分页/昵称必显/幂等重放与冲突详情透传/普通用户待支付流程/近期排序与游客信息隐藏/取消后收款拦截与线下退款提示/每场人数比/海报多配色与设计器工作台/场次高度自适应与溢出修复/文字排版与效果与锁定及三栏布局/后台取消不受取消窗口限制/同场次内更换时间段/记住账号密码/已结束场次展示状态；DDL ${tables.length} 表 / 种子 ${seedTables.length} 表一致；双端能力名对齐`);
+// ---------------- 65. 驾驶舱容量口径与下拉瘦身 ----------------
+/*
+ * 两个都是「统计口径」问题，不是算法问题：
+ * 1) 代拍时段（kind='PROXY'）的 capacity 是占位值（通常等于全场人数），把它加进容量汇总，
+ *    一场 12 人 + 代拍 12 会被算成 24 人——用户看到的就是「已报 8 / 24 人」。
+ * 2) 场次下拉把已结束的场次全列出来置灰，场次越攒越多，滚很久才能找到在办的那几个。
+ */
+const cockpit65 = read('apps/admin/src/views/CockpitView.vue');
+assert.ok(cockpit65.includes('const normalSessionsOf = (e: EventDto) => e.sessions.filter((s) => s.kind !== \'PROXY\')'),
+  '驾驶舱须有统一的「只取常规时段」入口，否则容量口径会在四个统计点各写一遍、迟早漂移');
+assert.ok(!/\.sessions\.reduce\(\(s, x\) => s \+ x\.capacity/.test(cockpit65),
+  '满员率与上座率不能再直接 reduce 全部时段（含代拍），代拍容量是占位值会翻倍');
+assert.ok(!/e\.sessions\.filter\(\(x\) => x\.capacityUsed >= x\.capacity\)\.length/.test(cockpit65),
+  '「已满时段」数同样要排除代拍，代拍下单不代表时段坐满');
+assert.ok((cockpit65.match(/normalSessionsOf\(e\)/g) ?? []).length >= 4,
+  'fillRows / occupancy / fullSessions 三处统计都要走 normalSessionsOf');
+
+const adminRegs65 = read('apps/admin/src/views/RegistrationsView.vue');
+assert.ok(adminRegs65.includes('const manualEventOptions = computed('),
+  '场次下拉须另给一份「已结束的不列出」的数据源，不能只靠 disabled 置灰');
+assert.ok(/manualEventOptions = computed\(\(\) => manualEvents\.value\.filter\(\(e\) => e\.displayStatus !== 'FINISHED'\)\)/.test(adminRegs65),
+  'manualEventOptions 须过滤 FINISHED：场次只增不减，全列出来会越滚越长');
+assert.ok((adminRegs65.match(/v-for="e in manualEventOptions"/g) ?? []).length === 2,
+  '手动录入与时段回避名单两个下拉都要用 manualEventOptions，漏一个就会一个能选一个不能');
+assert.ok(!adminRegs65.includes('v-for="e in manualEvents" :key="e.id"'),
+  '下拉不能还绑全量 manualEvents，否则已结束的场次仍在列表里');
+// 草稿与已取消仍要列出并置灰：它们还可能被发布，运营需要看到它们存在
+assert.ok(adminRegs65.includes("e.displayStatus !== 'DRAFT' && e.displayStatus !== 'CANCELLED'"),
+  '草稿与已取消要保留在列表中（置灰），不能一起滤掉');
+
+const dash65 = read('apps/admin/src/views/DashboardView.vue');
+assert.ok(dash65.includes("s.kind !== 'PROXY'"),
+  '「近期场次」要排除代拍时段：代拍不是真的到店时段，列进去会显示成「代拍 · 余 12 位」误导排班');
+
+console.log(`VERIFY_OK: 65 组断言通过（角色边界/导入/Mock/三块图区/模特独立建档/时段冲突/枚举对齐/邀请码/多名额/手机号移除/会员授予/图片上传/乱码修复/图片诊断/编辑弹窗回填/调账一步化/重置密码/3001修复/改密与强制改密/退款资金链与协议与限流/投票开放与状态回填/投票解耦与流水与报名展示/海报导出与二维码配置/网站与客服二维码/海报标题配置/前台双 Tab 与截止只读/优惠券/积分化与协议同意/注册隐藏与退款场次与权限日志/手动录入与后台易用性/后台整体优化/下拉选人与默认值与时段名额与导出/赠送积分/报名来源与退款渠道/投票图片灯箱/人工报名门槛/模特身高三围会员可见/场景库/会话延长与无操作提示/列表行内门槛与客户端票数手动刷新/投票直接关联模特与全系统去会员诱导/投票结果缩略图与名额名单弹窗/后台自助改密/场次模特照片取自模特库/海报设计器与版式持久化/双模特各自照片与服装/部署打包路径/工程化与真分页/昵称必显/幂等重放与冲突详情透传/普通用户待支付流程/近期排序与游客信息隐藏/取消后收款拦截与线下退款提示/每场人数比/海报多配色与设计器工作台/场次高度自适应与溢出修复/文字排版与效果与锁定及三栏布局/后台取消不受取消窗口限制/同场次内更换时间段/记住账号密码/已结束场次展示状态/驾驶舱代拍容量与下拉瘦身；DDL ${tables.length} 表 / 种子 ${seedTables.length} 表一致；双端能力名对齐`);

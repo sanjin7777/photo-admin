@@ -41,7 +41,11 @@ const upcoming = computed(() =>
     // 用 displayStatus 判「已结束」：status 是手工字段，办完的场次会一直停在「报名中」，
     // 只按 status 过滤会把已经办完的场次排进「近期场次」。
     .filter((e) => e.displayStatus !== 'DRAFT' && e.displayStatus !== 'CANCELLED' && e.displayStatus !== 'FINISHED')
-    .flatMap((e) => e.sessions.map((s) => ({ event: e, session: s })))
+    .flatMap((e) => e.sessions
+      // 代拍是「每场一个、不限人数」的占位时段，不是真的可到店的时间段，
+      // 列进「近期场次」会显示成「代拍 · 余 12 位」，运营按它排班就错了。
+      .filter((s) => s.kind !== 'PROXY')
+      .map((s) => ({ event: e, session: s })))
     .filter((x) => new Date(x.session.endAt).getTime() >= Date.now())
     .sort((a, b) => +new Date(a.session.startAt) - +new Date(b.session.startAt))
     .slice(0, 6),

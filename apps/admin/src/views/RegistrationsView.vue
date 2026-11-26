@@ -443,6 +443,14 @@ function eventSelectable(e: EventDto): boolean {
   return e.displayStatus !== 'DRAFT' && e.displayStatus !== 'CANCELLED' && e.displayStatus !== 'FINISHED';
 }
 
+/**
+ * 场次下拉里真正列出的场次：已结束的直接不显示。
+ * 场次只会越来越多，把办完的全部堆在下拉里置灰，翻起来要滚很久才能找到在办的那几个；
+ * 草稿与已取消仍然列出并置灰——它们还有可能被发布，运营需要看到它们存在。
+ * eventSelectable 里对 FINISHED 的判断保留，防止将来有人把这里改回去。
+ */
+const manualEventOptions = computed(() => manualEvents.value.filter((e) => e.displayStatus !== 'FINISHED'));
+
 function sessionSelectable(s: EventDto['sessions'][number]): boolean {
   // 代拍不限人数：只看是否结束，不看余量
   if (s.kind === 'PROXY') return s.status === 'OPEN' && Date.parse(s.endAt) > Date.now();
@@ -1024,7 +1032,7 @@ async function exportCsv(): Promise<void> {
         <el-form label-width="96px" label-position="left">
           <el-form-item label="场次" required>
             <el-select v-model="avoidEventId" placeholder="请选择场次" filterable class="!w-full">
-              <el-option v-for="e in manualEvents" :key="e.id"
+              <el-option v-for="e in manualEventOptions" :key="e.id"
                 :label="`${e.title}（${metaOf(EVENT_STATUS, e.displayStatus).label}）`"
                 :value="e.id" :disabled="!eventSelectable(e)" />
             </el-select>
@@ -1090,7 +1098,7 @@ async function exportCsv(): Promise<void> {
         <el-form label-width="96px" label-position="left">
           <el-form-item label="场次" required>
             <el-select v-model="manualForm.eventId" placeholder="请选择场次" filterable class="!w-full">
-              <el-option v-for="e in manualEvents" :key="e.id"
+              <el-option v-for="e in manualEventOptions" :key="e.id"
                 :label="`${e.title}（${metaOf(EVENT_STATUS, e.displayStatus).label}）`"
                 :value="e.id" :disabled="!eventSelectable(e)" />
             </el-select>
