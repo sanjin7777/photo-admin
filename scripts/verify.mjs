@@ -201,7 +201,7 @@ assert.ok(read('apps/admin/src/router/index.ts').includes('import.meta.env.BASE_
 // ---- 9) 角色与权限边界（超级管理员独占审计/权限日志/导出） ----
 const roles = S.BACKEND_ROLES;
 assert.ok(roles.includes('ADMIN'), '须新增 ADMIN 角色');
-assert.equal(roles.length, 5, '后台角色应为 5 个');
+assert.equal(roles.length, 6, '后台角色应为 6 个（新增 KOL运营）');
 assert.ok(S.CAPABILITIES.includes('admin:permission:log:read'), '须新增权限日志能力');
 
 const capsOfRole = (r) => new Set(S.BACKEND_ROLE_CAPABILITIES[r]);
@@ -266,7 +266,7 @@ assert.ok(read('apps/web/src/layouts/WebLayout.vue').includes("session.can('vote
 // ---- 11) 本轮修复回归：场次可恢复、重复取消幂等、超管不进用户列表 ----
 assert.ok(S.EVENT_TRANSITIONS.CANCELLED.includes('REGISTRATION_OPEN'), '已取消场次应可恢复为报名中');
 assert.ok(!S.ASSIGNABLE_BACKEND_ROLES.includes('SUPER_ADMIN'), '后台不可授予 SUPER_ADMIN');
-assert.equal(S.ASSIGNABLE_BACKEND_ROLES.length, 4, '可授予角色应为 4 个');
+assert.equal(S.ASSIGNABLE_BACKEND_ROLES.length, 5, '可授予角色应为 5 个（含 KOL运营）');
 assert.ok(read('apps/server/src/modules/admin.module.ts').includes("x.role = 'SUPER_ADMIN'"), '用户列表须排除超管');
 assert.ok(read('apps/server/src/modules/registrations.module.ts').includes('settled'), '重复取消须幂等');
 assert.ok(read('apps/server/src/modules/events.module.ts').includes('/:id/restore'), '须有场次恢复接口');
@@ -320,7 +320,7 @@ const ddl1 = read('apps/server/src/migrations/001_init.sql');
 assert.ok(/role\s+ENUM\([^)]*'ADMIN'/.test(ddl1), '001 的 admin_roles.role 必须包含 ADMIN');
 const ddl6 = read('apps/server/src/migrations/006_admin_role_enum.sql');
 assert.ok(ddl6.includes("'ADMIN'"), '006 迁移须为老库补 ADMIN 枚举值');
-assert.equal(S.BACKEND_ROLES.length, 5, '后台角色应为 5 个');
+assert.equal(S.BACKEND_ROLES.length, 6, '后台角色应为 6 个（含 KOL运营）');
 // 流水 biz_type 只能用 DDL 里定义的四种
 const importSrc = read('apps/server/src/modules/member-import.ts');
 const adminSrc = read('apps/server/src/modules/admin.module.ts');
@@ -2807,4 +2807,211 @@ assert.ok(uploader66.includes('preview-teleported'),
 assert.ok(!/<img :src="url" alt="" class="h-full w-full object-cover" \/>/.test(uploader66),
   '上传列表不能再留纯 <img>，否则点图没反应');
 
-console.log(`VERIFY_OK: 66 组断言通过（角色边界/导入/Mock/三块图区/模特独立建档/时段冲突/枚举对齐/邀请码/多名额/手机号移除/会员授予/图片上传/乱码修复/图片诊断/编辑弹窗回填/调账一步化/重置密码/3001修复/改密与强制改密/退款资金链与协议与限流/投票开放与状态回填/投票解耦与流水与报名展示/海报导出与二维码配置/网站与客服二维码/海报标题配置/前台双 Tab 与截止只读/优惠券/积分化与协议同意/注册隐藏与退款场次与权限日志/手动录入与后台易用性/后台整体优化/下拉选人与默认值与时段名额与导出/赠送积分/报名来源与退款渠道/投票图片灯箱/人工报名门槛/模特身高三围会员可见/场景库/会话延长与无操作提示/列表行内门槛与客户端票数手动刷新/投票直接关联模特与全系统去会员诱导/投票结果缩略图与名额名单弹窗/后台自助改密/场次模特照片取自模特库/海报设计器与版式持久化/双模特各自照片与服装/部署打包路径/工程化与真分页/昵称必显/幂等重放与冲突详情透传/普通用户待支付流程/近期排序与游客信息隐藏/取消后收款拦截与线下退款提示/每场人数比/海报多配色与设计器工作台/场次高度自适应与溢出修复/文字排版与效果与锁定及三栏布局/后台取消不受取消窗口限制/同场次内更换时间段/记住账号密码/已结束场次展示状态/驾驶舱代拍容量与下拉瘦身/后台列表图片可放大；DDL ${tables.length} 表 / 种子 ${seedTables.length} 表一致；双端能力名对齐`);
+/* ============================================================================
+ * 第 67 组：KOL 商务分区（独立工作台 + 真金白银的算钱规则）
+ *
+ * 这个分区与摄影会业务完全独立，但「独立」不等于「可以随便写」：
+ * 金额是要付给真人的钱，算错一分都会被达人当场指出来，所以算钱逻辑单独成组验证。
+ * ========================================================================== */
+
+// ---- 67.1 分成计算：三条不变量 ----
+{
+  const split = S.splitCommission(12345, 3000); // 123.45 元，抽 30%
+  assert.equal(split.commissionCent, 3704, '12345 的 30% 四舍五入应为 3704 分');
+  assert.equal(split.netCent, 8641, '净额必须是 12345 - 3704，不能再用 (1-30%) 乘一次');
+  assert.equal(
+    split.commissionCent + split.netCent,
+    split.grossCent,
+    '抽成 + 净额必须恒等于总额：这是对账时最先被查的一条',
+  );
+
+  // 逐单求和 ≠ 对总额重算比例：两单比例不同时后者必错
+  const a = S.splitCommission(1000, 3000); // 300 / 700
+  const b = S.splitCommission(1000, 5000); // 500 / 500
+  const sum = S.sumSplits([a, b]);
+  assert.equal(sum.grossCent, 2000, '汇总总额应为逐单相加');
+  assert.equal(sum.commissionCent, 800, '汇总抽成应为逐单相加（300+500），不是 2000*40%');
+  assert.equal(sum.netCent, 1200, '汇总净额应为逐单相加（700+500）');
+  const naive = S.splitCommission(2000, 4000);
+  assert.equal(naive.netCent, sum.netCent, '本例两者恰好一致，但只要有一单取整不同就会分叉');
+
+  // 不抽成是合法配置，不能被当成「没填」
+  const zero = S.splitCommission(999, 0);
+  assert.equal(zero.commissionCent, 0, '0% 抽成应得出 0');
+  assert.equal(zero.netCent, 999, '0% 抽成时净额等于总额');
+  assert.equal(S.splitCommission(0, 5000).netCent, 0, '0 元单不报错');
+
+  // 比例格式化与解析（界面按百分比填，落库存万分比）
+  assert.equal(S.commissionPercentText(3000), '30%');
+  assert.equal(S.commissionPercentText(2550), '25.5%');
+  assert.equal(S.commissionPercentText(null), '未设置', 'null 表示未设置，与 0 是两回事');
+  assert.equal(S.commissionPercentText(0), '0%');
+  assert.equal(S.parseCommissionPercent('30'), 3000);
+  assert.equal(S.parseCommissionPercent('25.5'), 2550);
+  assert.equal(S.parseCommissionPercent('0'), 0, '0 是合法输入');
+  assert.equal(S.parseCommissionPercent('101'), null, '超过 100% 应判非法');
+  assert.equal(S.parseCommissionPercent('abc'), null);
+  assert.equal(S.parseCommissionPercent(''), null, '空串应返回 null 而不是 0');
+
+  // 单号格式：排序友好、可读
+  assert.equal(S.kolOrderNo(2026, 1), 'KOL-2026-0001');
+  assert.equal(S.kolOrderNo(2026, 1234), 'KOL-2026-1234');
+  assert.equal(S.kolSettleNo(2026, 11, 3), 'JS-2026-11-K003', '结算批次号要能一眼看出是哪个月的第几批');
+  assert.equal(S.kolSettleNo(2026, 1, 12), 'JS-2026-01-K012');
+}
+
+// ---- 67.2 能力点：KOL运营只管 KOL，运营不碰结算与敏感信息 ----
+{
+  const kolCaps = new Set(S.BACKEND_ROLE_CAPABILITIES.KOL_OPERATOR);
+  assert.ok(kolCaps.has('admin:kol:read'), 'KOL运营须能看');
+  assert.ok(kolCaps.has('admin:kol:write'), 'KOL运营须能录单');
+  assert.ok(!kolCaps.has('admin:kol:settle'), 'KOL运营不得确认结算：钱只给管理员');
+  assert.ok(!kolCaps.has('admin:kol:sensitive'), 'KOL运营不得看银行卡与税票');
+  for (const cap of ['admin:event:write', 'admin:registration:write', 'admin:refund:review', 'admin:audit:read']) {
+    assert.ok(!kolCaps.has(cap), `KOL运营不应具备摄影会能力 ${cap}（否则会落在两个工作台）`);
+  }
+
+  const opCaps = new Set(S.BACKEND_ROLE_CAPABILITIES.OPERATOR);
+  assert.ok(opCaps.has('admin:kol:read') && opCaps.has('admin:kol:write'), '运营也要能录 KOL 单');
+  assert.ok(!opCaps.has('admin:kol:settle'), '运营不得确认结算');
+  assert.ok(!opCaps.has('admin:kol:sensitive'), '运营不得看敏感信息');
+
+  const adminCaps67 = new Set(S.BACKEND_ROLE_CAPABILITIES.ADMIN);
+  for (const cap of ['admin:kol:read', 'admin:kol:write', 'admin:kol:settle', 'admin:kol:sensitive']) {
+    assert.ok(adminCaps67.has(cap), `管理员应具备 ${cap}`);
+  }
+  assert.ok(S.ASSIGNABLE_BACKEND_ROLES.includes('KOL_OPERATOR'), 'KOL运营须可在后台授予');
+  assert.ok(S.BACKEND_ROLE_META.KOL_OPERATOR.label === 'KOL运营', 'KOL运营须有中文名');
+}
+
+// ---- 67.3 审计动作：八个 KOL 动作都登记了中文标签（上面的通用断言已覆盖，这里点名） ----
+{
+  for (const action of [
+    'KOL_BRAND_UPSERT', 'KOL_BRAND_DELETE', 'KOL_PROFILE_UPSERT', 'KOL_PROFILE_DELETE',
+    'KOL_ORDER_UPSERT', 'KOL_ORDER_STATUS_CHANGE', 'KOL_SETTLEMENT_CREATE', 'KOL_SETTLEMENT_STATUS_CHANGE',
+  ]) {
+    assert.ok(S.AUDIT_ACTIONS.includes(action), `审计动作枚举须包含 ${action}`);
+  }
+  // 「已打款」在结算语境里不能和余额流水的「已收款」共用同一个 key
+  assert.equal(S.KOL_SETTLEMENT_STATUS_LABELS.PAID, '已打款', '结算的 PAID 是「已打款」');
+  assert.equal(S.STATUS_LABELS.PAID, '已收款', '余额流水的 PAID 仍是「已收款」');
+  assert.ok(S.KOL_ORDER_TYPE_LABELS.EXCHANGE === '置换' && S.KOL_ORDER_TYPE_LABELS.PAID === '付费',
+    '商单类型里 PAID 是「付费」，与上面两处又不同义，必须单独一张表');
+}
+
+// ---- 67.4 服务端：算钱只在建单时发生，批次汇总逐单求和，已结算靠查询不靠存列 ----
+{
+  const kolSrc = read('apps/server/src/modules/kol.module.ts');
+  assert.ok(kolSrc.includes('splitCommission'), '服务端必须复用 shared 的分成算法，不能各自实现一份');
+  assert.ok(!/commission_amount_cent\s*\*\s*/.test(kolSrc), '不得再用「抽成额乘以比例」这类二次换算');
+  assert.ok(kolSrc.includes('sumSplits('), '结算批次汇总必须用 sumSplits 逐单相加');
+
+  // 「是否已结算」是算出来的：批次作废后商单自动回到可结算
+  assert.ok(kolSrc.includes('NOT_SETTLED_SQL'), '须有统一的「未结算」口径');
+  assert.ok(kolSrc.includes("s.status <> 'VOID'"), '只有非作废批次才算占用商单，作废后要能重新结算');
+
+  // 批次生成必须在一个事务里锁单：两个人同时点「生成」不能把同一张单算进两个批次
+  assert.ok(kolSrc.includes('withTransaction'), '结算批次生成须走事务');
+  assert.ok(kolSrc.includes('FOR UPDATE'), '捞单须加行锁');
+  assert.ok(kolSrc.includes("requireCapabilities('admin:kol:settle')"), '结算接口须单独判 settle 能力');
+  assert.ok(kolSrc.includes("requireCapabilities('admin:kol:write')"), '写接口须判 write 能力');
+
+  // 敏感字段服务端就要挡住，不能只靠前端不显示
+  const dtoSrc = read('apps/server/src/domain/dto.ts');
+  assert.ok(dtoSrc.includes('includeSensitive'), '脱敏必须在服务端 DTO 层完成');
+  assert.ok(dtoSrc.includes('kolProfileDtoOf'), '须有 KOL 档案 DTO 映射');
+
+  // 归属不可改：换人换品牌应取消重开，否则历史结算对不上
+  const schemasSrc = read('packages/shared/src/schemas/kol.ts');
+  assert.ok(schemasSrc.includes('.omit({ kolId: true, brandId: true })'),
+    '商单更新 schema 必须把归属字段摘掉');
+  assert.ok(schemasSrc.includes("z.enum(['true', 'false'])"),
+    '布尔查询参数不能用 z.coerce.boolean：它会把 "false" 也转成 true');
+}
+
+// ---- 67.5 迁移：五张表、软引用不加外键、金额快照列齐全 ----
+{
+  const m33 = read('apps/server/src/migrations/033_kol_module.sql');
+  for (const t of ['kol_brands', 'kol_profiles', 'kol_orders', 'kol_settlements', 'kol_settlement_orders']) {
+    assert.ok(m33.includes(`CREATE TABLE IF NOT EXISTS ${t}`), `迁移 033 须建 ${t}`);
+  }
+  assert.ok(m33.includes('kol_nickname_snapshot') && m33.includes('brand_name_snapshot'),
+    '商单须存昵称与品牌名快照：改名不追溯历史单');
+  assert.ok(m33.includes('uk_kol_settle_order'), '批次明细须唯一键，防止同一张单进两次');
+  assert.ok(m33.includes('default_commission_bps'), '档案须有默认分成比例');
+  assert.ok(!/REFERENCES\s+model_profiles/i.test(m33), 'model_id 是软引用，不加外键');
+
+  const m34 = read('apps/server/src/migrations/034_kol_operator_role.sql');
+  assert.ok(m34.includes("'KOL_OPERATOR'"), '迁移 034 须把新角色写进 ENUM');
+}
+
+// ---- 67.6 工作台：两边权限才显示切换器，单边直接落地 ----
+{
+  const ws = read('apps/admin/src/utils/workspace.ts');
+  assert.ok(ws.includes('export function landingOf'), '须有落地页计算');
+  assert.ok(ws.includes('export function shouldShowSwitcher'), '须有切换器显隐判断');
+  assert.ok(ws.includes('workspacesOf(can).length > 1'),
+    '只有两边都有权限才显示切换器（用户明确要求单边账号不显示）');
+  assert.ok(ws.includes("home: '/kol'"), 'KOL 工作台的落地页是 /kol');
+
+  const routerSrc = read('apps/admin/src/router/index.ts');
+  assert.ok(routerSrc.includes('workspace: WorkspaceKey'), '菜单项须带工作台归属');
+  assert.ok(routerSrc.includes("{ to: '/kol', label: '商务概览'"), '须有 KOL 商务菜单');
+  assert.ok(routerSrc.includes('landingOf((c) => session.can(c))'), '路由守卫须拦截串台');
+  assert.ok(routerSrc.includes("path: 'kol/settlements'"), '须有结算管理路由');
+
+  const layoutSrc = read('apps/admin/src/layouts/AdminLayout.vue');
+  assert.ok(layoutSrc.includes('v-if="showSwitcher"'), '侧栏切换器须按权限显隐');
+  assert.ok(layoutSrc.includes('m.workspace === currentWorkspace.value'),
+    '侧栏只能渲染当前工作台的菜单，否则两个分区的入口会混在一起');
+
+  const loginSrc67 = read('apps/admin/src/views/LoginView.vue');
+  assert.ok(loginSrc67.includes('landingOf('), '登录后须按权限决定落地页（用户明确要求）');
+  assert.ok(loginSrc67.includes("target === '/' ? landing : target"),
+    '带 redirect 的重返优先用 redirect，其余按权限落地');
+
+  // 五个页面都得存在，且用真金白银的金额格式（不是积分）
+  for (const [file, needle] of [
+    ['apps/admin/src/views/kol/KolOverviewView.vue', 'monthGrossCent'],
+    ['apps/admin/src/views/kol/KolOrdersView.vue', 'preview'],
+    ['apps/admin/src/views/kol/KolBrandsView.vue', 'contacts'],
+    ['apps/admin/src/views/kol/KolProfilesView.vue', 'modelOptions'],
+    ['apps/admin/src/views/kol/KolSettlementsView.vue', 'previewSummary'],
+  ]) {
+    assert.ok(read(file).includes(needle), `${file}: 页面内容缺失（${needle}）`);
+  }
+  const moneySrc = read('apps/admin/src/utils/money.ts');
+  assert.ok(moneySrc.includes("'zh-CN'"), '金额格式须用中文千分位');
+  // 先剥掉注释再查：这个文件顶部的「为什么不用 points()」说明本身就包含那几个字
+  const moneyCode = moneySrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  assert.ok(!/\bpoints\s*\(/.test(moneyCode), 'KOL 金额是真金白银，绝不能复用积分格式化');
+  for (const f of ['apps/admin/src/views/kol/KolOrdersView.vue', 'apps/admin/src/views/kol/KolSettlementsView.vue']) {
+    assert.ok(read(f).includes("from '../../utils/money'"), `${f}: 须用 money() 显示金额`);
+  }
+}
+
+// ---- 67.7 Mock 须镜像 KOL 接口，否则 dev:mock 下整个分区点不动 ----
+{
+  const mockKol = read('mock/index.ts');
+  for (const needle of [
+    "path === '/admin/kol/overview'",
+    '/admin/kol/brands/options',
+    '/admin/kol/profiles/model-options',
+    'kolSettledOf',
+    'splitCommission',
+    'admin:kol:sensitive',
+    'unsettledOnly',
+    '已进入结算批次',
+  ]) {
+    assert.ok(mockKol.includes(needle), `mock 须镜像 KOL 接口（缺 ${needle}）`);
+  }
+  // 结算批次的金额必须逐单求和，不能对总额重算比例
+  assert.ok(mockKol.includes('lines.reduce((s, o) => s + o.netCent, 0)'),
+    'mock 的批次应付也须逐单求和');
+  // 「是否已结算」是算出来的：作废批次后商单要回到可结算
+  assert.ok(mockKol.includes("s.status !== 'VOID'"), 'mock 的已结算判定须排除作废批次');
+  assert.ok(read('mock/data.ts').includes("wechatId: 'kolop_catpaw'"),
+    'mock 须有只含 KOL 权限的演示账号，才能验单边工作台');
+}
+
+console.log(`VERIFY_OK: 67 组断言通过（角色边界/导入/Mock/三块图区/模特独立建档/时段冲突/枚举对齐/邀请码/多名额/手机号移除/会员授予/图片上传/乱码修复/图片诊断/编辑弹窗回填/调账一步化/重置密码/3001修复/改密与强制改密/退款资金链与协议与限流/投票开放与状态回填/投票解耦与流水与报名展示/海报导出与二维码配置/网站与客服二维码/海报标题配置/前台双 Tab 与截止只读/优惠券/积分化与协议同意/注册隐藏与退款场次与权限日志/手动录入与后台易用性/后台整体优化/下拉选人与默认值与时段名额与导出/赠送积分/报名来源与退款渠道/投票图片灯箱/人工报名门槛/模特身高三围会员可见/场景库/会话延长与无操作提示/列表行内门槛与客户端票数手动刷新/投票直接关联模特与全系统去会员诱导/投票结果缩略图与名额名单弹窗/后台自助改密/场次模特照片取自模特库/海报设计器与版式持久化/双模特各自照片与服装/部署打包路径/工程化与真分页/昵称必显/幂等重放与冲突详情透传/普通用户待支付流程/近期排序与游客信息隐藏/取消后收款拦截与线下退款提示/每场人数比/海报多配色与设计器工作台/场次高度自适应与溢出修复/文字排版与效果与锁定及三栏布局/后台取消不受取消窗口限制/同场次内更换时间段/记住账号密码/已结束场次展示状态/驾驶舱代拍容量与下拉瘦身/后台列表图片可放大/KOL商务分区；DDL ${tables.length} 表 / 种子 ${seedTables.length} 表一致；双端能力名对齐`);

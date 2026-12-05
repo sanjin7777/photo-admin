@@ -13,7 +13,11 @@ import { capabilitiesFor } from '../packages/shared/src/capabilities';
 import { MAX_SESSION_SWITCH_SELF } from '../packages/shared/src/constants';
 import { BIZ_CODES } from '../packages/shared/src/errors';
 import { couponDiscountOf } from '../packages/shared/src/schemas/coupon';
+import { splitCommission } from '../packages/shared/src/kol';
 import { LEGAL_VERSION } from '../packages/shared/src/legal';
+import type {
+  KolBrandDto, KolOrderDto, KolProfileDto, KolSettlementDetailDto, KolSettlementOrderDto,
+} from '../packages/shared/src/types/kol';
 import {
   ACCOUNTS, ALL_EVENTS, AUDIT_LOGS, COUPONS, EVENT_PUBLIC, EVENT_SVIP, IMPORT_PREVIEW_ROWS, MODELS,
   PERMISSION_LOGS, POSTER_SETTINGS, REFUNDS, REGISTRATIONS, SCENES, VOTE_DRAFT, VOTE_OPEN, VOTE_PUBLISHED, VOTE_VOTERS, mockDisplayStatusOf, mockUserOf,
@@ -451,6 +455,71 @@ const MOCK_AVOID_RULES: Array<{
   id: string; sessionId: string; ownerUserId: string | null; blockedUserId: string;
   note: string | null; createdBy: string | null; createdAt: string; revokedAt: string | null;
 }> = [];
+
+/* ---------------- KOL 商务：进程内台账（重启 dev server 会重置） ---------------- */
+/**
+ * Mock 与真实后端同口径：金额用 splitCommission 算（净额由减法得出），
+ * 「是否已结算」也是算出来的——作废批次后商单自动回到可结算，与 NOT_SETTLED_SQL 一致。
+ */
+const KOL_NOW = () => new Date().toISOString();
+
+let KOL_BRAND_SEQ = 2;
+let KOL_PROFILE_SEQ = 2;
+let KOL_ORDER_SEQ = 2;
+let KOL_SETTLE_SEQ = 1;
+
+const KOL_BRANDS: KolBrandDto[] = [
+  {
+    id: '1', name: '星野咖啡', industry: '餐饮',
+    contacts: [{ name: '张对接', phone: '13800001111', note: null }],
+    note: '月结 30 天', orderCount: 0, grossCent: 0,
+    createdAt: KOL_NOW(), updatedAt: KOL_NOW(),
+  },
+];
+
+const KOL_PROFILES: KolProfileDto[] = [
+  {
+    id: '1', modelId: null, nickname: '犬了个牙', realName: '演示达人', phone: '13900002222',
+    avatarUrl: null,
+    socials: [{ platform: 'XHS', account: 'quanle', url: null }],
+    defaultCommissionBps: 3000, settleMode: 'PERSONAL',
+    bankInfo: '招商银行 6225****1234', taxNote: '个人劳务',
+    status: 'ACTIVE', note: null, orderCount: 0, netTotalCent: 0,
+    createdAt: KOL_NOW(), updatedAt: KOL_NOW(),
+  },
+];
+
+const KOL_ORDERS: KolOrderDto[] = [];
+const KOL_SETTLEMENTS: KolSettlementDetailDto[] = [];
+
+/** 已结算 = 出现在任何「非作废」批次的明细里；作废后自动变回未结算 */
+function kolSettledOf(orderId: string): boolean {
+  return KOL_SETTLEMENTS.some((s) => s.status !== 'VOID' && s.orders.some((o) => o.orderId === orderId));
+}
+
+function kolBrandWithStats(b: KolBrandDto): KolBrandDto {
+  const list = KOL_ORDERS.filter((o) => o.brandId === b.id && o.status !== 'CANCELLED');
+  return { ...b, orderCount: list.length, grossCent: list.reduce((s, o) => s + o.grossCent, 0) };
+}
+
+function kolProfileWithStats(p: KolProfileDto, sensitive: boolean): KolProfileDto {
+  const list = KOL_ORDERS.filter((o) => o.kolId === p.id && o.status === 'COMPLETED');
+  return {
+    ...p,
+    // 敏感字段按能力点决定下发 null 还是明文，与 kolProfileDtoOf(row, includeSensitive) 一致
+    ...(sensitive ? {} : { bankInfo: null, taxNote: null }),
+    orderCount: list.length,
+    netTotalCent: list.reduce((s, o) => s + o.netCent, 0),
+  };
+}
+
+function kolOrderView(o: KolOrderDto): KolOrderDto {
+  return { ...o, settled: kolSettledOf(o.id) };
+}
+
+function kolSettleView(s: KolSettlementDetailDto): KolSettlementDetailDto {
+  return { ...s, orders: s.orders.map((o) => ({ ...o })) };
+}
 
 export async function mockHandler(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const url = new URL(req.url ?? '/', 'http://localhost');
@@ -1909,6 +1978,395 @@ export async function mockHandler(req: IncomingMessage, res: ServerResponse): Pr
       errors: [],
       credentials: created.map((r) => ({ wechatId: r.wechatId, nickname: r.nickname ?? null, temporaryPassword })),
     });
+    return;
+  }
+
+  /* ---------------- KOL 商务（Mock）：与后端同口径的商单台账 ---------------- */
+  if (path.startsWith('/admin/kol')) {
+    if (needCap('admin:kol:read')) return;
+    /** 敏感字段（收款账户 / 税票备注）只有管理员看得到，Operator 拿到 null，与 DTO 一致 */
+    const sensitive = caps.includes('admin:kol:sensitive');
+    const readKolBody = async (): Promise<Record<string, unknown>> =>
+      JSON.parse((await readBody(req)) || '{}') as Record<string, unknown>;
+    const kolStr = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : fallback);
+    const kolStrOrNull = (v: unknown): string | null =>
+      typeof v === 'string' && v.length > 0 ? v : null;
+    const kolNum = (v: unknown, fallback: number): number =>
+      typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+    const kolNumOrNull = (v: unknown): number | null =>
+      typeof v === 'number' && Number.isFinite(v) ? v : null;
+    const kolArr = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+
+    if (path === '/admin/kol/overview' && method === 'GET') {
+      const month = KOL_NOW().slice(0, 7);
+      const monthOrders = KOL_ORDERS.filter((o) => o.acceptDate.startsWith(month) && o.status !== 'CANCELLED');
+      const pendingSettle = KOL_ORDERS.filter((o) => o.status === 'COMPLETED' && !kolSettledOf(o.id));
+      json(res, {
+        monthOrderCount: monthOrders.length,
+        monthGrossCent: monthOrders.reduce((s, o) => s + o.grossCent, 0),
+        monthCommissionCent: monthOrders.reduce((s, o) => s + o.commissionCent, 0),
+        monthNetCent: monthOrders.reduce((s, o) => s + o.netCent, 0),
+        inProgressCount: KOL_ORDERS.filter((o) => o.status === 'IN_PROGRESS').length,
+        deliveredCount: KOL_ORDERS.filter((o) => o.status === 'DELIVERED').length,
+        pendingSettleCent: pendingSettle.reduce((s, o) => s + o.netCent, 0),
+        pendingPayCent: KOL_SETTLEMENTS.filter((s) => s.status === 'CONFIRMED')
+          .reduce((s, x) => s + x.netCent, 0),
+        activeKolCount: KOL_PROFILES.filter((p) => p.status === 'ACTIVE').length,
+        activeBrandCount: KOL_BRANDS.length,
+      });
+      return;
+    }
+
+    /* -------- 品牌 -------- */
+    if (path === '/admin/kol/brands/options' && method === 'GET') {
+      json(res, KOL_BRANDS.map(kolBrandWithStats));
+      return;
+    }
+    if (path === '/admin/kol/brands' && method === 'GET') {
+      const kw = (url.searchParams.get('keyword') ?? '').trim().toLowerCase();
+      json(res, paginate(
+        KOL_BRANDS.map(kolBrandWithStats).filter((b) => !kw
+          || b.name.toLowerCase().includes(kw)
+          || (b.industry ?? '').toLowerCase().includes(kw)),
+      ));
+      return;
+    }
+    if (path === '/admin/kol/brands' && method === 'POST') {
+      if (needCap('admin:kol:write')) return;
+      const b = await readKolBody();
+      const name = kolStr(b.name).trim();
+      if (!name) { fail(res, BIZ_CODES.INVALID_PARAM, '品牌名称不能为空'); return; }
+      if (KOL_BRANDS.some((x) => x.name === name)) { fail(res, BIZ_CODES.INVALID_PARAM, '同名品牌已存在'); return; }
+      const stamp = KOL_NOW();
+      const row: KolBrandDto = {
+        id: String(KOL_BRAND_SEQ++), name, industry: kolStrOrNull(b.industry),
+        contacts: kolArr(b.contacts), note: kolStrOrNull(b.note),
+        orderCount: 0, grossCent: 0, createdAt: stamp, updatedAt: stamp,
+      };
+      KOL_BRANDS.unshift(row);
+      json(res, { id: row.id }, 201);
+      return;
+    }
+    const brandOne = /^\/admin\/kol\/brands\/([^/]+)$/.exec(path);
+    if (brandOne) {
+      if (needCap('admin:kol:write')) return;
+      const row = KOL_BRANDS.find((x) => x.id === brandOne[1]);
+      if (!row) { fail(res, BIZ_CODES.RESOURCE_NOT_FOUND, '品牌不存在', 404); return; }
+      if (method === 'GET') { json(res, kolBrandWithStats(row)); return; }
+      if (method === 'PATCH') {
+        const b = await readKolBody();
+        if (typeof b.name === 'string') {
+          const name = b.name.trim();
+          if (!name) { fail(res, BIZ_CODES.INVALID_PARAM, '品牌名称不能为空'); return; }
+          if (KOL_BRANDS.some((x) => x.id !== row.id && x.name === name)) {
+            fail(res, BIZ_CODES.INVALID_PARAM, '同名品牌已存在');
+            return;
+          }
+          row.name = name;
+        }
+        if ('industry' in b) row.industry = kolStrOrNull(b.industry);
+        if ('contacts' in b) row.contacts = kolArr(b.contacts);
+        if ('note' in b) row.note = kolStrOrNull(b.note);
+        row.updatedAt = KOL_NOW();
+        json(res, { id: row.id });
+        return;
+      }
+      if (method === 'DELETE') {
+        // 品牌下还有商单就拒绝：历史商单上的品牌名是快照，删了品牌会让统计对不上
+        if (KOL_ORDERS.some((o) => o.brandId === row.id)) {
+          fail(res, BIZ_CODES.INVALID_PARAM, '该品牌下还有商单，不能删除');
+          return;
+        }
+        KOL_BRANDS.splice(KOL_BRANDS.indexOf(row), 1);
+        json(res, { id: row.id });
+        return;
+      }
+    }
+
+    /* -------- 达人档案 -------- */
+    if (path === '/admin/kol/profiles/model-options' && method === 'GET') {
+      json(res, MODELS.map((m) => ({
+        modelId: m.id,
+        nickname: m.stageName,
+        realName: null,
+        socials: (m.socialAccounts ?? []).map((s) => ({
+          platform: String(s.platform), account: s.handle, url: s.url ?? null,
+        })),
+        avatarUrl: m.photoUrls?.[0] ?? null,
+        importedKolId: KOL_PROFILES.find((p) => p.modelId === m.id)?.id ?? null,
+      })));
+      return;
+    }
+    if (path === '/admin/kol/profiles' && method === 'GET') {
+      const kw = (url.searchParams.get('keyword') ?? '').trim().toLowerCase();
+      const status = url.searchParams.get('status');
+      json(res, paginate(KOL_PROFILES.map((p) => kolProfileWithStats(p, sensitive))
+        .filter((p) => (!status || p.status === status)
+          && (!kw || p.nickname.toLowerCase().includes(kw) || (p.realName ?? '').toLowerCase().includes(kw)))));
+      return;
+    }
+    if (path === '/admin/kol/profiles' && method === 'POST') {
+      if (needCap('admin:kol:write')) return;
+      const b = await readKolBody();
+      const nickname = kolStr(b.nickname).trim();
+      if (!nickname) { fail(res, BIZ_CODES.INVALID_PARAM, '达人称谓不能为空'); return; }
+      const stamp = KOL_NOW();
+      const row: KolProfileDto = {
+        id: String(KOL_PROFILE_SEQ++), modelId: kolStrOrNull(b.modelId), nickname,
+        realName: kolStrOrNull(b.realName), phone: kolStrOrNull(b.phone),
+        avatarUrl: kolStrOrNull(b.avatarUrl), socials: kolArr(b.socials),
+        defaultCommissionBps: kolNumOrNull(b.defaultCommissionBps),
+        settleMode: (kolStr(b.settleMode, 'PERSONAL') === 'COMPANY' ? 'COMPANY' : 'PERSONAL'),
+        bankInfo: kolStrOrNull(b.bankInfo), taxNote: kolStrOrNull(b.taxNote),
+        status: (kolStr(b.status, 'ACTIVE') === 'PAUSED' ? 'PAUSED' : 'ACTIVE'),
+        note: kolStrOrNull(b.note), orderCount: 0, netTotalCent: 0,
+        createdAt: stamp, updatedAt: stamp,
+      };
+      KOL_PROFILES.unshift(row);
+      json(res, { id: row.id }, 201);
+      return;
+    }
+    const profileOne = /^\/admin\/kol\/profiles\/([^/]+)$/.exec(path);
+    if (profileOne) {
+      if (needCap('admin:kol:write')) return;
+      const row = KOL_PROFILES.find((x) => x.id === profileOne[1]);
+      if (!row) { fail(res, BIZ_CODES.RESOURCE_NOT_FOUND, '达人档案不存在', 404); return; }
+      if (method === 'GET') { json(res, kolProfileWithStats(row, sensitive)); return; }
+      if (method === 'PATCH') {
+        const b = await readKolBody();
+        if ('nickname' in b) {
+          const nickname = kolStr(b.nickname).trim();
+          if (!nickname) { fail(res, BIZ_CODES.INVALID_PARAM, '达人称谓不能为空'); return; }
+          row.nickname = nickname;
+        }
+        if ('modelId' in b) row.modelId = kolStrOrNull(b.modelId);
+        if ('realName' in b) row.realName = kolStrOrNull(b.realName);
+        if ('phone' in b) row.phone = kolStrOrNull(b.phone);
+        if ('avatarUrl' in b) row.avatarUrl = kolStrOrNull(b.avatarUrl);
+        if ('socials' in b) row.socials = kolArr(b.socials);
+        if ('defaultCommissionBps' in b) row.defaultCommissionBps = kolNumOrNull(b.defaultCommissionBps);
+        if ('settleMode' in b) row.settleMode = kolStr(b.settleMode) === 'COMPANY' ? 'COMPANY' : 'PERSONAL';
+        if ('bankInfo' in b) row.bankInfo = kolStrOrNull(b.bankInfo);
+        if ('taxNote' in b) row.taxNote = kolStrOrNull(b.taxNote);
+        if ('status' in b) row.status = kolStr(b.status) === 'PAUSED' ? 'PAUSED' : 'ACTIVE';
+        if ('note' in b) row.note = kolStrOrNull(b.note);
+        row.updatedAt = KOL_NOW();
+        json(res, { id: row.id });
+        return;
+      }
+      if (method === 'DELETE') {
+        if (KOL_ORDERS.some((o) => o.kolId === row.id)) {
+          fail(res, BIZ_CODES.INVALID_PARAM, '该达人还有商单，不能删除（可改为「已暂停」）');
+          return;
+        }
+        KOL_PROFILES.splice(KOL_PROFILES.indexOf(row), 1);
+        json(res, { id: row.id });
+        return;
+      }
+    }
+
+    /* -------- 商单 -------- */
+    if (path === '/admin/kol/orders' && method === 'GET') {
+      const p = url.searchParams;
+      const kw = (p.get('keyword') ?? '').trim().toLowerCase();
+      const unsettledOnly = p.get('unsettledOnly') === 'true';
+      const from = p.get('dateFrom');
+      const to = p.get('dateTo');
+      json(res, paginate(KOL_ORDERS.map(kolOrderView).filter((o) => {
+        if (p.get('status') && o.status !== p.get('status')) return false;
+        if (p.get('type') && o.type !== p.get('type')) return false;
+        if (p.get('kolId') && o.kolId !== p.get('kolId')) return false;
+        if (p.get('brandId') && o.brandId !== p.get('brandId')) return false;
+        if (unsettledOnly && o.settled) return false;
+        if (from && o.acceptDate < from) return false;
+        if (to && o.acceptDate > to) return false;
+        if (kw && !`${o.orderNo} ${o.title} ${o.kolNickname} ${o.brandName}`.toLowerCase().includes(kw)) return false;
+        return true;
+      })));
+      return;
+    }
+    if (path === '/admin/kol/orders' && method === 'POST') {
+      if (needCap('admin:kol:write')) return;
+      const b = await readKolBody();
+      const kol = KOL_PROFILES.find((x) => x.id === kolStr(b.kolId));
+      const brand = KOL_BRANDS.find((x) => x.id === kolStr(b.brandId));
+      if (!kol || !brand) { fail(res, BIZ_CODES.INVALID_PARAM, '达人档案或品牌不存在'); return; }
+      const title = kolStr(b.title).trim();
+      if (!title) { fail(res, BIZ_CODES.INVALID_PARAM, '商单内容不能为空'); return; }
+      const grossCent = kolNum(b.grossCent, -1);
+      if (grossCent < 0) { fail(res, BIZ_CODES.INVALID_PARAM, '品牌支付金额不能为负'); return; }
+      // 比例优先级：本次显式传入 > 档案默认；0 是合法值（不抽成），所以只判 null 不能写 ||
+      const explicitBps = kolNumOrNull(b.commissionBps);
+      const commissionBps = explicitBps ?? kol.defaultCommissionBps;
+      if (commissionBps == null) { fail(res, BIZ_CODES.INVALID_PARAM, '该达人未设置默认分成比例，请在建单时填写'); return; }
+      const split = splitCommission(grossCent, commissionBps);
+      const stamp = KOL_NOW();
+      const row: KolOrderDto = {
+        id: String(Date.now()), orderNo: `KOL-${stamp.slice(0, 4)}-${String(KOL_ORDER_SEQ++).padStart(4, '0')}`,
+        kolId: kol.id, brandId: brand.id, kolNickname: kol.nickname, brandName: brand.name,
+        title, type: kolStr(b.type, 'PAID') as KolOrderDto['type'],
+        status: 'IN_PROGRESS', platforms: kolArr(b.platforms),
+        deliverable: kolStrOrNull(b.deliverable),
+        grossCent: split.grossCent, commissionBps, commissionCent: split.commissionCent, netCent: split.netCent,
+        acceptDate: kolStr(b.acceptDate, stamp.slice(0, 10)), submitDate: kolStrOrNull(b.submitDate),
+        productName: kolStrOrNull(b.productName), productValueCent: kolNumOrNull(b.productValueCent),
+        note: kolStrOrNull(b.note), settled: false, createdAt: stamp, updatedAt: stamp,
+      };
+      KOL_ORDERS.unshift(row);
+      json(res, { id: row.id, orderNo: row.orderNo }, 201);
+      return;
+    }
+    const orderAction = /^\/admin\/kol\/orders\/([^/]+)\/action$/.exec(path);
+    if (orderAction && method === 'POST') {
+      if (needCap('admin:kol:write')) return;
+      const row = KOL_ORDERS.find((x) => x.id === orderAction[1]);
+      if (!row) { fail(res, BIZ_CODES.RESOURCE_NOT_FOUND, '商单不存在', 404); return; }
+      const b = await readKolBody();
+      const nextOf: Record<string, string> = { DELIVER: 'DELIVERED', COMPLETE: 'COMPLETED', CANCEL: 'CANCELLED' };
+      const next = nextOf[kolStr(b.action)];
+      if (!next) { fail(res, BIZ_CODES.INVALID_PARAM, '未知操作'); return; }
+      const allowed: Record<string, string[]> = {
+        IN_PROGRESS: ['DELIVERED', 'COMPLETED', 'CANCELLED'],
+        DELIVERED: ['COMPLETED', 'CANCELLED'],
+        COMPLETED: [],
+        CANCELLED: [],
+      };
+      if (!(allowed[row.status] ?? []).includes(next)) {
+        fail(res, BIZ_CODES.ILLEGAL_TRANSITION, '当前商单状态不支持该操作', 409);
+        return;
+      }
+      // 与后端一致：只有「取消」会被批次挡住（改金额走 PATCH，同样是上面那条拦截）
+      if (next === 'CANCELLED' && kolSettledOf(row.id)) {
+        fail(res, BIZ_CODES.INVALID_PARAM, '该商单已进入结算批次，如需取消请先作废批次');
+        return;
+      }
+      row.status = next as KolOrderDto['status'];
+      // 交付时顺手补交付日：运营点「已交付」通常就是当天
+      if (next === 'DELIVERED' && row.submitDate == null) row.submitDate = KOL_NOW().slice(0, 10);
+      row.updatedAt = KOL_NOW();
+      json(res, { id: row.id, status: row.status });
+      return;
+    }
+    const orderOne = /^\/admin\/kol\/orders\/([^/]+)$/.exec(path);
+    if (orderOne) {
+      const row = KOL_ORDERS.find((x) => x.id === orderOne[1]);
+      if (!row) { fail(res, BIZ_CODES.RESOURCE_NOT_FOUND, '商单不存在', 404); return; }
+      if (method === 'GET') { json(res, kolOrderView(row)); return; }
+      if (method === 'PATCH') {
+        if (needCap('admin:kol:write')) return;
+        if (kolSettledOf(row.id)) {
+          fail(res, BIZ_CODES.INVALID_PARAM, '该商单已进入结算批次，如需调整请先作废批次');
+          return;
+        }
+        const b = await readKolBody();
+        if (typeof b.grossCent === 'number' || typeof b.commissionBps === 'number') {
+          const grossCent = kolNum(b.grossCent, row.grossCent);
+          const commissionBps = kolNum(b.commissionBps, row.commissionBps);
+          if (grossCent < 0) { fail(res, BIZ_CODES.INVALID_PARAM, '品牌支付金额不能为负'); return; }
+          const split = splitCommission(grossCent, commissionBps);
+          row.grossCent = split.grossCent;
+          row.commissionBps = commissionBps;
+          row.commissionCent = split.commissionCent;
+          row.netCent = split.netCent;
+        }
+        if (typeof b.title === 'string') row.title = b.title.trim() || row.title;
+        if (typeof b.type === 'string') row.type = b.type as KolOrderDto['type'];
+        if ('platforms' in b) row.platforms = kolArr(b.platforms);
+        if ('deliverable' in b) row.deliverable = kolStrOrNull(b.deliverable);
+        // 归属（kolId / brandId）刻意不允许修改：换人换品牌应取消重开
+        if ('acceptDate' in b) row.acceptDate = kolStr(b.acceptDate, row.acceptDate);
+        if ('submitDate' in b) row.submitDate = kolStrOrNull(b.submitDate);
+        if ('productName' in b) row.productName = kolStrOrNull(b.productName);
+        if ('productValueCent' in b) row.productValueCent = kolNumOrNull(b.productValueCent);
+        if ('note' in b) row.note = kolStrOrNull(b.note);
+        row.updatedAt = KOL_NOW();
+        json(res, { id: row.id });
+        return;
+      }
+    }
+
+    /* -------- 结算 -------- */
+    if (path === '/admin/kol/settlements' && method === 'GET') {
+      const kw = (url.searchParams.get('keyword') ?? '').trim().toLowerCase();
+      const status = url.searchParams.get('status');
+      json(res, paginate(KOL_SETTLEMENTS
+        .filter((s) => (!status || s.status === status)
+          && (!kw || `${s.settleNo} ${s.kolNickname}`.toLowerCase().includes(kw)))
+        .map(kolSettleView)));
+      return;
+    }
+    if (path === '/admin/kol/settlements' && method === 'POST') {
+      if (needCap('admin:kol:settle')) return;
+      const b = await readKolBody();
+      const kol = KOL_PROFILES.find((x) => x.id === kolStr(b.kolId));
+      if (!kol) { fail(res, BIZ_CODES.INVALID_PARAM, '达人档案不存在'); return; }
+      const from = kolStr(b.periodStart);
+      const to = kolStr(b.periodEnd);
+      const wantIds = kolArr<string>(b.orderIds);
+      const picked = KOL_ORDERS.filter((o) => o.kolId === kol.id
+        && o.status === 'COMPLETED'
+        && !kolSettledOf(o.id)
+        && o.acceptDate >= from && o.acceptDate <= to
+        && (wantIds.length === 0 || wantIds.includes(o.id)));
+      if (!picked.length) { fail(res, BIZ_CODES.INVALID_PARAM, '该期间没有可结算的商单'); return; }
+      const lines: KolSettlementOrderDto[] = picked.map((o) => ({
+        orderId: o.id, orderNo: o.orderNo, title: o.title, brandName: o.brandName,
+        acceptDate: o.acceptDate, submitDate: o.submitDate,
+        grossCent: o.grossCent, commissionBps: o.commissionBps,
+        commissionCent: o.commissionCent, netCent: o.netCent,
+      }));
+      // 批次金额 = 逐单求和，不是对总额重新按比例算
+      const stamp = KOL_NOW();
+      const row: KolSettlementDetailDto = {
+        id: String(Date.now()),
+        settleNo: `JS-${to.slice(0, 4)}-${to.slice(5, 7)}-K${String(KOL_SETTLE_SEQ++).padStart(3, '0')}`,
+        kolId: kol.id, kolNickname: kol.nickname, periodStart: from, periodEnd: to,
+        grossCent: lines.reduce((s, o) => s + o.grossCent, 0),
+        commissionCent: lines.reduce((s, o) => s + o.commissionCent, 0),
+        netCent: lines.reduce((s, o) => s + o.netCent, 0),
+        orderCount: lines.length, status: 'DRAFT',
+        paidAt: null, paidBy: null, paidByName: null, paidMethod: null, paidRef: null,
+        remark: kolStrOrNull(b.remark), createdAt: stamp, updatedAt: stamp, orders: lines,
+      };
+      KOL_SETTLEMENTS.unshift(row);
+      json(res, { id: row.id, settleNo: row.settleNo }, 201);
+      return;
+    }
+    const settleAction = /^\/admin\/kol\/settlements\/([^/]+)\/action$/.exec(path);
+    if (settleAction && method === 'POST') {
+      if (needCap('admin:kol:settle')) return;
+      const row = KOL_SETTLEMENTS.find((x) => x.id === settleAction[1]);
+      if (!row) { fail(res, BIZ_CODES.RESOURCE_NOT_FOUND, '结算批次不存在', 404); return; }
+      const b = await readKolBody();
+      const next = kolStr(b.status);
+      const allowed: Record<string, string[]> = {
+        DRAFT: ['CONFIRMED', 'VOID'], CONFIRMED: ['PAID', 'VOID'], PAID: [], VOID: [],
+      };
+      if (!(allowed[row.status] ?? []).includes(next)) {
+        fail(res, BIZ_CODES.ILLEGAL_TRANSITION, '当前结算批次状态不支持该操作', 409);
+        return;
+      }
+      row.status = next as KolSettlementDetailDto['status'];
+      if (next === 'PAID') {
+        row.paidAt = KOL_NOW();
+        row.paidBy = acc!.id;
+        row.paidByName = acc!.nickname ?? null;
+        row.paidMethod = kolStrOrNull(b.paidMethod);
+        row.paidRef = kolStrOrNull(b.paidRef);
+      }
+      row.updatedAt = KOL_NOW();
+      json(res, { id: row.id, status: row.status });
+      return;
+    }
+    const settleOne = /^\/admin\/kol\/settlements\/([^/]+)$/.exec(path);
+    if (settleOne && method === 'GET') {
+      const row = KOL_SETTLEMENTS.find((x) => x.id === settleOne[1]);
+      if (!row) { fail(res, BIZ_CODES.RESOURCE_NOT_FOUND, '结算批次不存在', 404); return; }
+      json(res, kolSettleView(row));
+      return;
+    }
+
+    fail(res, BIZ_CODES.RESOURCE_NOT_FOUND, `Mock 未实现该接口：${method} ${path}`, 404);
     return;
   }
 

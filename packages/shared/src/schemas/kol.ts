@@ -1,0 +1,187 @@
+/**
+ * KOL 商务（独立业务分区）的写入校验。
+ *
+ * 分成比例刻意收成**万分比整数（0..10000）**而不是 0..1 的小数：
+ * 这个数要直接参与真实金额乘法（`gross * bps / 10000`），存浮点会出现
+ * `0.30000000000000004` 这类值，落库后在报表里就是一分两分地对不上。
+ * （海报旋转角存整数也是同一个理由，见 poster.ts 的注释。）
+ */
+import { z } from 'zod';
+import {
+  KOL_COMMISSION_BPS_MAX,
+  KOL_ORDER_STATUSES,
+  KOL_ORDER_TYPES,
+  KOL_PROFILE_STATUSES,
+  KOL_SETTLE_MODES,
+  KOL_SETTLEMENT_STATUSES,
+} from '../enums';
+import { centSchema, dateRangeSchema, idSchema, pageQuerySchema, reasonSchema } from './common';
+
+/** 万分比：0 = 不抽成（合法配置），10000 = 全抽 */
+export const commissionBpsSchema = z
+  .number()
+  .int('分成比例必须为整数万分比')
+  .min(0, '分成比例不能为负')
+  .max(KOL_COMMISSION_BPS_MAX, '分成比例不能超过 100%');
+
+const socialLinkSchema = z
+  .object({
+    platform: z.string().trim().min(1).max(32),
+    account: z.string().trim().min(1).max(64),
+    url: z.string().trim().max(512).nullable().optional(),
+  })
+  .strict();
+
+const contactSchema = z
+  .object({
+    name: z.string().trim().min(1, '对接人姓名必填').max(32),
+    phone: z.string().trim().max(32).nullable().optional(),
+    note: z.string().trim().max(200).nullable().optional(),
+  })
+  .strict();
+
+/* ---------------- 品牌 ---------------- */
+
+export const kolBrandSchema = z
+  .object({
+    name: z.string().trim().min(1, '品牌名称必填').max(120),
+    industry: z.string().trim().max(60).nullable().optional(),
+    contacts: z.array(contactSchema).max(10).default([]),
+    note: z.string().trim().max(500).nullable().optional(),
+  })
+  .strict();
+export type KolBrandPayload = z.infer<typeof kolBrandSchema>;
+
+export const kolBrandListQuerySchema = pageQuerySchema.extend({
+  keyword: z.string().trim().max(64).optional(),
+});
+export type KolBrandListQueryInput = z.infer<typeof kolBrandListQuerySchema>;
+
+/* ---------------- 达人档案 ---------------- */
+
+export const kolProfileSchema = z
+  .object({
+    nickname: z.string().trim().min(1, '达人昵称必填').max(64),
+    realName: z.string().trim().max(64).nullable().optional(),
+    phone: z.string().trim().max(32).nullable().optional(),
+    avatarUrl: z.string().trim().max(512).nullable().optional(),
+    socials: z.array(socialLinkSchema).max(10).default([]),
+    /** null = 未设置；建单时若档案未设置就必须显式填 */
+    defaultCommissionBps: commissionBpsSchema.nullable().optional(),
+    settleMode: z.enum(KOL_SETTLE_MODES).default('PERSONAL'),
+    bankInfo: z.string().trim().max(300).nullable().optional(),
+    taxNote: z.string().trim().max(300).nullable().optional(),
+    /** 带入来源：从模特库引入时记下来源 id，仅作溯源 */
+    modelId: idSchema.nullable().optional(),
+    status: z.enum(KOL_PROFILE_STATUSES).default('ACTIVE'),
+    note: z.string().trim().max(500).nullable().optional(),
+  })
+  .strict();
+export type KolProfilePayload = z.infer<typeof kolProfileSchema>;
+
+export const kolProfileListQuerySchema = pageQuerySchema.extend({
+  keyword: z.string().trim().max(64).optional(),
+  status: z.enum(KOL_PROFILE_STATUSES).optional(),
+});
+export type KolProfileListQueryInput = z.infer<typeof kolProfileListQuerySchema>;
+
+/* ---------------- 商单 ---------------- */
+
+export const kolOrderCreateSchema = z
+  .object({
+    kolId: idSchema,
+    brandId: idSchema,
+    title: z.string().trim().min(1, '商单标题必填').max(200),
+    type: z.enum(KOL_ORDER_TYPES).default('PAID'),
+    platforms: z.array(z.string().trim().min(1).max(32)).max(10).default([]),
+    deliverable: z.string().trim().max(1000).nullable().optional(),
+    grossCent: centSchema,
+    /**
+     * 不传则取达人档案里的默认值；档案也没设则报错（服务端判定）。
+     * 每单可覆盖，落库后即为快照，之后改档案不影响历史单。
+     */
+    commissionBps: commissionBpsSchema.optional(),
+    acceptDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式应为 YYYY-MM-DD').nullable().optional(),
+    submitDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式应为 YYYY-MM-DD').nullable().optional(),
+    productName: z.string().trim().max(200).nullable().optional(),
+    productValueCent: centSchema.nullable().optional(),
+    note: z.string().trim().max(1000).nullable().optional(),
+  })
+  .strict();
+export type KolOrderCreatePayload = z.infer<typeof kolOrderCreateSchema>;
+
+/**
+ * 改单：**不允许改归属**（kolId / brandId）。
+ * 换达人或换品牌等于换一笔生意，应取消旧单重开新单——
+ * 否则结算批次里已经引用的快照会与商单对不上。
+ */
+export const kolOrderUpdateSchema = kolOrderCreateSchema
+  .omit({ kolId: true, brandId: true })
+  .partial()
+  .strict();
+export type KolOrderUpdatePayload = z.infer<typeof kolOrderUpdateSchema>;
+
+export const kolOrderListQuerySchema = pageQuerySchema.extend({
+  keyword: z.string().trim().max(64).optional(),
+  status: z.enum(KOL_ORDER_STATUSES).optional(),
+  type: z.enum(KOL_ORDER_TYPES).optional(),
+  kolId: idSchema.optional(),
+  brandId: idSchema.optional(),
+  /**
+   * 生成结算批次时用它捞「已完成且未结算」的单。
+   *
+   * ⚠️ 不能用 `z.coerce.boolean()`：它把任何非空字符串都转成 true，
+   * 于是 `?unsettledOnly=false` 会被当成「只要未结算的」，筛选静默反转。
+   * 查询参数只会是 'true' / 'false'，所以显式比对字符串。
+   */
+  unsettledOnly: z
+    .union([z.boolean(), z.enum(['true', 'false'])])
+    .optional()
+    .transform((v) => v === true || v === 'true'),
+  ...dateRangeSchema,
+});
+export type KolOrderListQueryInput = z.infer<typeof kolOrderListQuerySchema>;
+
+/**
+ * 商单状态流转：只接受「动作」不接受目标状态。
+ * 与摄影会侧 `assertTransition` 的口径一致——目标状态由服务端按迁移表算，
+ * 前端传什么目标状态都不作数。
+ */
+export const kolOrderActionSchema = z
+  .object({
+    action: z.enum(['DELIVER', 'COMPLETE', 'CANCEL']),
+    reason: reasonSchema.optional(),
+  })
+  .strict();
+export type KolOrderActionPayload = z.infer<typeof kolOrderActionSchema>;
+
+/* ---------------- 结算批次 ---------------- */
+
+export const kolSettlementCreateSchema = z
+  .object({
+    kolId: idSchema,
+    periodStart: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式应为 YYYY-MM-DD'),
+    periodEnd: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式应为 YYYY-MM-DD'),
+    /** 显式指定要结算的商单；不传则按期间自动捞「已完成且未结算」的单 */
+    orderIds: z.array(idSchema).max(500).optional(),
+    remark: z.string().trim().max(500).nullable().optional(),
+  })
+  .strict();
+export type KolSettlementCreatePayload = z.infer<typeof kolSettlementCreateSchema>;
+
+export const kolSettlementActionSchema = z
+  .object({
+    status: z.enum(KOL_SETTLEMENT_STATUSES),
+    paidMethod: z.string().trim().max(32).nullable().optional(),
+    paidRef: z.string().trim().max(128).nullable().optional(),
+    reason: reasonSchema.optional(),
+  })
+  .strict();
+export type KolSettlementActionPayload = z.infer<typeof kolSettlementActionSchema>;
+
+export const kolSettlementListQuerySchema = pageQuerySchema.extend({
+  keyword: z.string().trim().max(64).optional(),
+  status: z.enum(KOL_SETTLEMENT_STATUSES).optional(),
+  kolId: idSchema.optional(),
+});
+export type KolSettlementListQueryInput = z.infer<typeof kolSettlementListQuerySchema>;

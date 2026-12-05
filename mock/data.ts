@@ -57,6 +57,8 @@ export const ACCOUNTS: MockAccount[] = [
   { id: '9', wechatId: 'mgr_catpaw', nickname: '管理员', level: 'NONE', roles: ['ADMIN'], balanceCent: null },
   { id: '2', wechatId: 'op_catpaw', nickname: '运营', level: 'NONE', roles: ['OPERATOR'], balanceCent: null },
   { id: '3', wechatId: 'fin_catpaw', nickname: '财务', level: 'NONE', roles: ['FINANCE'], balanceCent: null },
+  // 只有 KOL 权限、没有任何摄影会能力点：用来验证「单边账号登录后直接落在 KOL 工作台，顶部没有切换器」
+  { id: '10', wechatId: 'kolop_catpaw', nickname: 'KOL运营', level: 'NONE', roles: ['KOL_OPERATOR'], balanceCent: null },
   { id: '6', wechatId: 'svip_catpaw', nickname: 'SVIP会员', level: 'SVIP', roles: [], balanceCent: 80000, bonusCent: 20000 },
   { id: '5', wechatId: 'vip_catpaw', nickname: 'VIP会员', level: 'VIP', roles: [], balanceCent: 50000, bonusCent: 10000 },
   { id: '7', wechatId: 'u1_catpaw', nickname: '用户甲', level: 'NONE', roles: [], balanceCent: null },

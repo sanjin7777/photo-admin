@@ -14,6 +14,7 @@ import { mountCoupons } from './coupons.module';
 import { mountConsents } from './consents.module';
 import { mountPosterSettings, mountPublicSettings } from './settings';
 import { mountSessionAvoidRules } from './avoid-rules.module';
+import { mountKol } from './kol.module';
 
 export function mountDomainRoutes(app: Express): void {
   mountMemberships(app);
@@ -31,4 +32,5 @@ export function mountDomainRoutes(app: Express): void {
   mountPosterSettings(app);
   mountPublicSettings(app);
   mountSessionAvoidRules(app);
+  mountKol(app);
 }

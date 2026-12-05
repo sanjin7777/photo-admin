@@ -67,6 +67,21 @@ import type {
   UploadResultDto,
 } from '../types/imports';
 import type {
+  KolBrandDto,
+  KolBrandListQuery,
+  KolBrandPage,
+  KolModelOptionDto,
+  KolOrderDto,
+  KolOrderListQuery,
+  KolOrderPage,
+  KolOverviewDto,
+  KolProfileListQuery,
+  KolProfilePage,
+  KolSettlementDetailDto,
+  KolSettlementListQuery,
+  KolSettlementPage,
+} from '../types/kol';
+import type {
   AdminCouponIssuePayload,
   AdminCouponListQueryInput,
   AdminCreateUserPayload,
@@ -84,6 +99,13 @@ import type {
   EventPatchPayload,
   InviteCodeCreatePayload,
   InviteCodeListQueryInput,
+  KolBrandPayload,
+  KolOrderActionPayload,
+  KolOrderCreatePayload,
+  KolOrderUpdatePayload,
+  KolProfilePayload,
+  KolSettlementActionPayload,
+  KolSettlementCreatePayload,
   LoginPayload,
   MembershipGrantPayload,
   MembershipRevokePayload,
@@ -346,6 +368,62 @@ export function createApiClient(http: HttpClient) {
       },
       exports: (payload: { target: string; filters?: Record<string, unknown> }) =>
         http.post<{ url: string; traceId: string }>(ENDPOINTS.admin.exports, payload),
+
+      /**
+       * KOL 商务（独立业务分区）。
+       * 与摄影会各域互不引用：这里所有金额都是真金白银的分，不是积分。
+       */
+      kol: {
+        overview: () => http.get<KolOverviewDto>(ENDPOINTS.admin.kol.overview),
+        brands: {
+          list: (query: KolBrandListQuery = {}) =>
+            http.get<KolBrandPage>(ENDPOINTS.admin.kol.brands, { params: query }),
+          create: (payload: KolBrandPayload) =>
+            http.post<{ id: string }>(ENDPOINTS.admin.kol.brands, payload),
+          update: (id: string, payload: Partial<KolBrandPayload>) =>
+            http.patch<{ id: string }>(ENDPOINTS.admin.kol.brand(id), payload),
+          remove: (id: string) =>
+            http.delete<{ id: string }>(ENDPOINTS.admin.kol.brand(id)),
+          /** 下拉用：一次带出全部在用品牌 */
+          options: () => http.get<KolBrandDto[]>(ENDPOINTS.admin.kol.brandsOptions),
+        },
+        profiles: {
+          list: (query: KolProfileListQuery = {}) =>
+            http.get<KolProfilePage>(ENDPOINTS.admin.kol.profiles, { params: query }),
+          /** 从模特库引入时的候选；已建档的模特带 importedKolId，前端置灰 */
+          modelOptions: (keyword?: string) =>
+            http.get<KolModelOptionDto[]>(ENDPOINTS.admin.kol.kolModelOptions, { params: { keyword } }),
+          create: (payload: KolProfilePayload) =>
+            http.post<{ id: string }>(ENDPOINTS.admin.kol.profiles, payload),
+          update: (id: string, payload: Partial<KolProfilePayload>) =>
+            http.patch<{ id: string }>(ENDPOINTS.admin.kol.profile(id), payload),
+          remove: (id: string) =>
+            http.delete<{ id: string }>(ENDPOINTS.admin.kol.profile(id)),
+        },
+        orders: {
+          list: (query: KolOrderListQuery = {}) =>
+            http.get<KolOrderPage>(ENDPOINTS.admin.kol.orders, { params: query }),
+          create: (payload: KolOrderCreatePayload) =>
+            http.post<{ id: string; orderNo: string }>(ENDPOINTS.admin.kol.orders, payload),
+          update: (id: string, payload: KolOrderUpdatePayload) =>
+            http.patch<{ id: string }>(ENDPOINTS.admin.kol.order(id), payload),
+          /** 状态流转：DELIVER / COMPLETE / CANCEL，目标状态由服务端按迁移表算 */
+          act: (id: string, payload: KolOrderActionPayload) =>
+            http.post<KolOrderDto>(ENDPOINTS.admin.kol.orderAction(id), payload),
+        },
+        settlements: {
+          list: (query: KolSettlementListQuery = {}) =>
+            http.get<KolSettlementPage>(ENDPOINTS.admin.kol.settlements, { params: query }),
+          detail: (id: string) =>
+            http.get<KolSettlementDetailDto>(ENDPOINTS.admin.kol.settlement(id)),
+          /** 生成批次：不传 orderIds 则按期间自动捞「已完成且未结算」的单 */
+          create: (payload: KolSettlementCreatePayload) =>
+            http.post<{ id: string; settleNo: string }>(ENDPOINTS.admin.kol.settlements, payload),
+          /** 确认 / 打款 / 作废 */
+          act: (id: string, payload: KolSettlementActionPayload) =>
+            http.post<KolSettlementDetailDto>(ENDPOINTS.admin.kol.settlementAction(id), payload),
+        },
+      },
 
       /**
        * 会员批量导入。

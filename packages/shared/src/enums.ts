@@ -187,6 +187,19 @@ export const AUDIT_ACTIONS = [
   'SESSION_AVOID_RULE_UPSERT',
   /** 时段级回避名单：解除 */
   'SESSION_AVOID_RULE_REVOKE',
+  /** KOL 商务：品牌档案维护 / 删除 */
+  'KOL_BRAND_UPSERT',
+  'KOL_BRAND_DELETE',
+  /** KOL 商务：达人档案维护 / 删除 */
+  'KOL_PROFILE_UPSERT',
+  'KOL_PROFILE_DELETE',
+  /** KOL 商务：商单新建与修改（金额变更同记在 before/after 里） */
+  'KOL_ORDER_UPSERT',
+  /** KOL 商务：商单状态流转 */
+  'KOL_ORDER_STATUS_CHANGE',
+  /** KOL 商务：生成结算批次 / 结算状态流转（确认、打款、作废） */
+  'KOL_SETTLEMENT_CREATE',
+  'KOL_SETTLEMENT_STATUS_CHANGE',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
@@ -210,6 +223,63 @@ export type SessionStatus = (typeof SESSION_STATUSES)[number];
  */
 export const PAYMENT_STATUSES = ['NOT_REQUIRED', 'UNPAID', 'PAID', 'REFUNDED'] as const;
 export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
+
+/* ---------------- KOL 商务（独立业务分区） ----------------
+ * 与摄影会业务完全隔离：不共用户、不共账本、不进会员积分体系。
+ * 唯一交叉点是「达人档案可一次性从模特库带入」，带入后两边各自演进。
+ */
+
+/**
+ * 商单类型（对齐 KOLFlow 的五类，运营实际会遇到的就这些）：
+ * PAID 纯付费 / PAID_PRODUCT 费用+产品 / EXCHANGE 纯置换 / DIRECT 直发 / ECARD 电子卡。
+ * 类型只影响「是否需要记产品」和「完成后是否产生资产」，不影响分成算法。
+ */
+export const KOL_ORDER_TYPES = ['PAID', 'PAID_PRODUCT', 'EXCHANGE', 'DIRECT', 'ECARD'] as const;
+export type KolOrderType = (typeof KOL_ORDER_TYPES)[number];
+
+/**
+ * 商单状态。
+ *
+ * 比参考实现多一个 DELIVERED：运营真实流程是「交稿 → 等品牌付款 → 到账才算完成」，
+ * 压成「进行中」就看不出一单是卡在达人没交、还是卡在品牌没付。
+ */
+export const KOL_ORDER_STATUSES = ['IN_PROGRESS', 'DELIVERED', 'COMPLETED', 'CANCELLED'] as const;
+export type KolOrderStatus = (typeof KOL_ORDER_STATUSES)[number];
+
+export const KOL_ORDER_TRANSITIONS: TransitionMap<KolOrderStatus> = {
+  /** 直发 / 电子卡这类没有交付环节的单，允许跳过 DELIVERED 直接完成 */
+  IN_PROGRESS: ['DELIVERED', 'COMPLETED', 'CANCELLED'],
+  DELIVERED: ['COMPLETED', 'CANCELLED'],
+  /** 已完成是终态：已经计入结算的口径不能再改，要改先取消并重新建单 */
+  COMPLETED: [],
+  CANCELLED: [],
+};
+
+/** 结算批次状态：草稿（可调明细）→ 已确认（金额冻结）→ 已打款；作废可从中途终止 */
+export const KOL_SETTLEMENT_STATUSES = ['DRAFT', 'CONFIRMED', 'PAID', 'VOID'] as const;
+export type KolSettlementStatus = (typeof KOL_SETTLEMENT_STATUSES)[number];
+
+export const KOL_SETTLEMENT_TRANSITIONS: TransitionMap<KolSettlementStatus> = {
+  DRAFT: ['CONFIRMED', 'VOID'],
+  CONFIRMED: ['PAID', 'VOID'],
+  /** 已打款是终态：金额已经出了公司账户，不允许再改动 */
+  PAID: [],
+  VOID: [],
+};
+
+/**
+ * 达人收款主体：PERSONAL 个人（劳务报酬，需代扣代缴）/ COMPANY 公司（走对公转账与发票）。
+ * 只用于提示与导出，不参与任何自动算税——税率由财务线下处理。
+ */
+export const KOL_SETTLE_MODES = ['PERSONAL', 'COMPANY'] as const;
+export type KolSettleMode = (typeof KOL_SETTLE_MODES)[number];
+
+/** 达人档案状态：PAUSED 只是「暂停合作」，历史商单与结算照常可查 */
+export const KOL_PROFILE_STATUSES = ['ACTIVE', 'PAUSED'] as const;
+export type KolProfileStatus = (typeof KOL_PROFILE_STATUSES)[number];
+
+/** 分成比例的存储口径：万分比整数（0..10000），避免浮点落库产生 0.30000000000000004 */
+export const KOL_COMMISSION_BPS_MAX = 10_000;
 
 /* ---------------- 报名来源 ---------------- */
 /**

@@ -133,5 +133,27 @@ export const ENDPOINTS = {
     /** 优惠券：发放 / 列表 / 作废（仅未使用的券可作废） */
     coupons: '/admin/coupons',
     couponRevoke: (id: string) => `/admin/coupons/${id}/revoke`,
+    /**
+     * KOL 商务（独立业务分区）：挂在 /admin/kol/* 下自成一套，
+     * 与摄影会的 /admin/* 接口不交叉，靠能力点 admin:kol:* 单独授权。
+     */
+    kol: {
+      overview: '/admin/kol/overview',
+      brands: '/admin/kol/brands',
+      /** 下拉用：一次带出全部在用品牌（商单表单要按名字找） */
+      brandsOptions: '/admin/kol/brands/options',
+      brand: (id: string) => `/admin/kol/brands/${id}`,
+      profiles: '/admin/kol/profiles',
+      profile: (id: string) => `/admin/kol/profiles/${id}`,
+      /** 从模特库引入达人档案时的候选（含「已建档」标记，避免重复引入） */
+      kolModelOptions: '/admin/kol/profiles/model-options',
+      orders: '/admin/kol/orders',
+      order: (id: string) => `/admin/kol/orders/${id}`,
+      /** 状态流转按「动作」提交，目标状态由服务端按迁移表算 */
+      orderAction: (id: string) => `/admin/kol/orders/${id}/action`,
+      settlements: '/admin/kol/settlements',
+      settlement: (id: string) => `/admin/kol/settlements/${id}`,
+      settlementAction: (id: string) => `/admin/kol/settlements/${id}/action`,
+    },
   },
 } as const;

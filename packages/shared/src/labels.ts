@@ -116,6 +116,20 @@ export const STATUS_LABELS: Readonly<Record<string, string>> = {
   SESSION_AVOID_RULE_UPSERT: '设置回避名单',
   SESSION_AVOID_RULE_REVOKE: '解除回避名单',
 
+  /* KOL 商务 */
+  KOL_BRAND_UPSERT: '维护品牌',
+  KOL_BRAND_DELETE: '删除品牌',
+  KOL_PROFILE_UPSERT: '维护达人档案',
+  KOL_PROFILE_DELETE: '删除达人档案',
+  KOL_ORDER_UPSERT: '新建或修改商单',
+  KOL_ORDER_STATUS_CHANGE: '商单状态变更',
+  KOL_SETTLEMENT_CREATE: '生成结算批次',
+  KOL_SETTLEMENT_STATUS_CHANGE: '结算状态变更',
+  /** 商单状态（COMPLETED / CANCELLED 与报名共用同一批文案，此处只补新增的） */
+  DELIVERED: '已交付',
+  IN_PROGRESS: '进行中',
+  PAUSED: '已暂停',
+
   /* 余额流水 biz_type（DDL 实际值，补齐以免界面漏英文） */
   REGISTRATION: '报名扣款',
   MANUAL_ADJUST: '人工调账',
@@ -155,6 +169,46 @@ export const COUPON_STATUS_LABELS: Readonly<Record<string, string>> = {
 export function couponStatusLabel(key: string | null | undefined): string {
   if (key == null || key === '') return '—';
   return COUPON_STATUS_LABELS[key] ?? key;
+}
+
+/* ---------------- KOL 商务 ----------------
+ * 结算状态与商单类型都单独成表，理由同 COUPON_STATUS_LABELS：
+ * 「PAID」在余额流水里是「已收款」，在结算批次里必须是「已打款」；
+ * 「PAID」在商单**类型**里又是「纯付费」。三处同一个 key 三个含义，共用必错。
+ */
+export const KOL_SETTLEMENT_STATUS_LABELS: Readonly<Record<string, string>> = {
+  DRAFT: '待确认',
+  CONFIRMED: '已确认',
+  PAID: '已打款',
+  VOID: '已作废',
+};
+
+export function kolSettlementStatusLabel(key: string | null | undefined): string {
+  if (key == null || key === '') return '—';
+  return KOL_SETTLEMENT_STATUS_LABELS[key] ?? labelOf(key);
+}
+
+export const KOL_ORDER_TYPE_LABELS: Readonly<Record<string, string>> = {
+  PAID: '付费',
+  PAID_PRODUCT: '费用+产品',
+  EXCHANGE: '置换',
+  DIRECT: '直发',
+  ECARD: '电子卡',
+};
+
+export function kolOrderTypeLabel(key: string | null | undefined): string {
+  if (key == null || key === '') return '—';
+  return KOL_ORDER_TYPE_LABELS[key] ?? key;
+}
+
+export const KOL_SETTLE_MODE_LABELS: Readonly<Record<string, string>> = {
+  PERSONAL: '个人',
+  COMPANY: '公司',
+};
+
+export function kolSettleModeLabel(key: string | null | undefined): string {
+  if (key == null || key === '') return '—';
+  return KOL_SETTLE_MODE_LABELS[key] ?? key;
 }
 
 /** 把枚举数组拼成中文，如 ['ADMIN','OPERATOR'] → 管理员 / 运营 */

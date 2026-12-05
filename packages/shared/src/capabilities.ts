@@ -49,6 +49,15 @@ export const CAPABILITIES = [
   'admin:permission:log:read',
   'admin:export',
   'admin:system:config',
+  /**
+   * KOL 商务（独立业务分区，与摄影会数据完全隔离）。
+   * read / write 给 ADMIN + OPERATOR；settle 与 sensitive 初期只给 ADMIN——
+   * 沿用「运营不碰钱」的既有分工：运营负责谈单录单，打款确认与银行卡信息不给。
+   */
+  'admin:kol:read',
+  'admin:kol:write',
+  'admin:kol:settle',
+  'admin:kol:sensitive',
 ] as const;
 export type Capability = (typeof CAPABILITIES)[number];
 
@@ -98,10 +107,21 @@ export const BACKEND_ROLE_CAPABILITIES: Readonly<Record<BackendRole, readonly Ca
     'admin:vote:write',
     'admin:vote:publish',
     'admin:media:upload',
+    /** KOL 商务：运营负责谈单录单，但没有结算确认与敏感信息权限 */
+    'admin:kol:read',
+    'admin:kol:write',
   ],
   FINANCE: [
     'admin:refund:review',
     'admin:balance:adjust:request',
+  ],
+  /**
+   * KOL运营：只做 KOL 商务这一个分区。
+   * 刻意不给任何摄影会能力点 —— 登录后直接落在 KOL 工作台，顶部不出现切换器。
+   */
+  KOL_OPERATOR: [
+    'admin:kol:read',
+    'admin:kol:write',
   ],
   ADMIN: [
     'admin:event:write',
@@ -118,6 +138,10 @@ export const BACKEND_ROLE_CAPABILITIES: Readonly<Record<BackendRole, readonly Ca
     'admin:media:upload',
     'admin:invite:read',
     'admin:invite:write',
+    'admin:kol:read',
+    'admin:kol:write',
+    'admin:kol:settle',
+    'admin:kol:sensitive',
   ],
   SUPER_ADMIN: [
     'admin:event:write',
@@ -134,6 +158,10 @@ export const BACKEND_ROLE_CAPABILITIES: Readonly<Record<BackendRole, readonly Ca
     'admin:media:upload',
     'admin:invite:read',
     'admin:invite:write',
+    'admin:kol:read',
+    'admin:kol:write',
+    'admin:kol:settle',
+    'admin:kol:sensitive',
     'admin:audit:read',
     'admin:permission:log:read',
     'admin:export',

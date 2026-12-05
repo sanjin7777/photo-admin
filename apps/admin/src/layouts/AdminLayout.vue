@@ -6,6 +6,13 @@ import { useBreakpoint } from '../composables/useBreakpoint';
 import { useUiStore } from '../stores/ui';
 import { useSessionStore } from '../stores/session';
 import { adminMenus } from '../router';
+import {
+  WORKSPACES,
+  shouldShowSwitcher,
+  workspaceOfPath,
+  workspacesOf,
+  type WorkspaceDef,
+} from '../utils/workspace';
 import { api } from '../api';
 import PageErrorBoundary from '../components/PageErrorBoundary.vue';
 
@@ -17,8 +24,28 @@ const router = useRouter();
 /** 后台挂在 /admin/ 子路径下，静态资源必须带 BASE_URL，且用绑定避免被 Vite 当模块解析 */
 const logoUrl = `${import.meta.env.BASE_URL}logo.jpg`;
 
+/** 当前所处的工作台由路由反推，不额外存状态 —— 刷新、分享链接、浏览器前进后退都能自洽 */
+const currentWorkspace = computed(() => workspaceOfPath(route.path));
+/** 这个账号实际拥有的工作台（决定切换器是否出现、出现几个） */
+const myWorkspaces = computed<WorkspaceDef[]>(() => workspacesOf((c) => session.can(c)));
+const showSwitcher = computed(() => shouldShowSwitcher((c) => session.can(c)));
+const workspaceMeta = computed<WorkspaceDef>(
+  () => WORKSPACES.find((w) => w.key === currentWorkspace.value) ?? WORKSPACES[0]!,
+);
+/** 顶部展示用的品牌名：换台时跟着变，避免「进了 KOL 还以为自己在摄影会」 */
+const brandTitle = computed(() =>
+  currentWorkspace.value === 'kol' ? 'KOL 商务' : '猫爪社摄影会',
+);
+const brandSub = computed(() =>
+  currentWorkspace.value === 'kol' ? '达人商单管理' : '管理后台',
+);
+
 const visibleMenus = computed(() =>
-  adminMenus.filter((m) => m.capabilities.length === 0 || m.capabilities.every((c) => session.can(c))),
+  adminMenus.filter(
+    (m) =>
+      m.workspace === currentWorkspace.value &&
+      (m.capabilities.length === 0 || m.capabilities.every((c) => session.can(c))),
+  ),
 );
 
 /** 按分组渲染：运营 / 财务 / 系统，避免菜单越加越长时找不到东西 */
@@ -93,11 +120,30 @@ async function submitPassword(): Promise<void> {
   <div class="min-h-dvh bg-slate-50">
     <!-- lg 以上：常驻侧边栏 240px -->
     <aside v-if="isDesktop" class="fixed inset-y-0 left-0 flex w-60 flex-col border-r border-slate-200 bg-white px-3 py-4">
-      <div class="mb-5 flex items-center gap-2 px-2">
+      <div class="mb-3 flex items-center gap-2 px-2">
         <img :src="logoUrl" alt="猫爪社摄影会" class="h-9 w-9 rounded-xl object-cover ring-1 ring-slate-200" />
         <div class="min-w-0">
-          <p class="truncate text-sm font-semibold text-slate-900">猫爪社摄影会</p>
-          <p class="text-xs text-slate-500">管理后台</p>
+          <p class="truncate text-sm font-semibold text-slate-900">{{ brandTitle }}</p>
+          <p class="text-xs text-slate-500">{{ brandSub }}</p>
+        </div>
+      </div>
+
+      <!--
+        工作台切换器：只在账号同时具备两边能力时出现。
+        用户要求「只有一边的账号登录后直接进入」，所以单边账号这里什么都不显示，
+        不需要用一个永远切不动的按钮占位置。
+      -->
+      <div v-if="showSwitcher" class="mb-3 rounded-xl bg-slate-100 p-1">
+        <div class="flex gap-1">
+          <button v-for="w in myWorkspaces" :key="w.key" type="button"
+            class="flex-1 rounded-lg px-2 py-1.5 text-xs font-medium transition"
+            :class="w.key === currentWorkspace
+              ? 'bg-white text-slate-900 shadow-sm'
+              : 'text-slate-500 hover:text-slate-800'"
+            :title="w.hint"
+            @click="router.push(w.home)">
+            {{ w.label }}
+          </button>
         </div>
       </div>
 
@@ -127,8 +173,15 @@ async function submitPassword(): Promise<void> {
     <header v-if="!isDesktop" class="flex items-center gap-2 border-b border-slate-200 bg-white px-3 py-3">
       <button class="text-xl" aria-label="打开菜单" @click="ui.drawerOpen = true">☰</button>
       <img :src="logoUrl" alt="猫爪社摄影会" class="h-7 w-7 rounded-lg object-cover" />
-      <span class="font-semibold text-slate-900">猫爪社摄影会</span>
-      <span class="text-xs text-slate-500">后台</span>
+      <span class="font-semibold text-slate-900">{{ brandTitle }}</span>
+      <span class="text-xs text-slate-500">{{ currentWorkspace === 'kol' ? 'KOL' : '后台' }}</span>
+      <!-- 手机上切换器塞进头部：只有两个分区，直接一个胶囊切换即可 -->
+      <button v-if="showSwitcher" type="button"
+        class="ml-1 rounded-full border border-slate-200 px-2 py-0.5 text-xs text-slate-600"
+        :title="workspaceMeta.hint"
+        @click="router.push(myWorkspaces.find((w) => w.key !== currentWorkspace)?.home ?? '/')">
+        ⇄ {{ myWorkspaces.find((w) => w.key !== currentWorkspace)?.label }}
+      </button>
       <span class="ml-auto rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{{ roleText }}</span>
     </header>
     <div v-if="!isDesktop && ui.drawerOpen" class="fixed inset-0 z-50 flex">

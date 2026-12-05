@@ -26,6 +26,14 @@ import type {
 } from '@photo/shared';
 import type { BackendRole, EventVisibility, MemberLevel, PaidLevel } from '@photo/shared';
 import type { CouponDto } from '@photo/shared';
+import type {
+  KolBrandDto,
+  KolOrderDto,
+  KolProfileDto,
+  KolSettlementDto,
+  KolSettlementOrderDto,
+  KolSocialLinkDto,
+} from '@photo/shared';
 import { fromSqlDateTime } from '../utils/datetime';
 import { displayEventStatusOf } from './policy';
 
@@ -500,3 +508,233 @@ export function voteResultDtoOf(
     })),
   };
 }
+
+/* ==========================================================================
+ * KOL 商务（迁移 033）
+ *
+ * 这一组 mapper 与摄影会域的差别只有三点，都是刻意的：
+ * 1. 金额是**真金白银**，直接 `Number()` 下发，绝不过 `points()` 那套「分→积分」换算；
+ * 2. 品牌名 / 达人昵称取的是商单表里的**快照列**，不是 join 回品牌表或档案表——
+ *    改了名字不该改动历史单上写的东西；
+ * 3. 银行卡与税票备注是敏感字段，由调用方按能力点决定是否传入 `includeSensitive`，
+ *    无权时下发 `null`（不是空串），前端才能区分「没填」与「无权看」。
+ * ========================================================================== */
+
+/** JSON 列 → 字符串数组（投放平台等）。与 asUrlArray 同实现，只是叫法更贴切。 */
+const asTextArray = asUrlArray;
+
+/** DATE 列（dateStrings=true 下是 'YYYY-MM-DD'）→ 纯日期串；异常值兜底 null */
+const dateOnly = (v: unknown): string | null => {
+  if (v == null || v === '') return null;
+  const s = String(v);
+  return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : null;
+};
+
+export interface KolBrandRow extends RowDataPacket {
+  id: string;
+  name: string;
+  industry: string | null;
+  contacts: unknown;
+  note: string | null;
+  /** 列表 join 聚合出来的统计值：现算不落库，未 join 时兜底 0 */
+  order_count?: number | null;
+  gross_cent?: string | number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export function kolBrandDtoOf(r: KolBrandRow): KolBrandDto {
+  return {
+    id: String(r.id),
+    name: r.name,
+    industry: r.industry ?? null,
+    contacts: jsonArrayOf(r.contacts).map((c) => ({
+      name: String(c.name ?? ''),
+      phone: c.phone == null ? null : String(c.phone),
+      note: c.note == null ? null : String(c.note),
+    })).filter((c) => c.name),
+    note: r.note ?? null,
+    orderCount: Number(r.order_count ?? 0),
+    grossCent: Number(r.gross_cent ?? 0),
+    createdAt: iso(r.created_at), updatedAt: iso(r.updated_at),
+  };
+}
+
+export interface KolProfileRow extends RowDataPacket {
+  id: string;
+  model_id: string | null;
+  nickname: string;
+  real_name: string | null;
+  phone: string | null;
+  avatar_url: string | null;
+  socials: unknown;
+  default_commission_bps: number | null;
+  settle_mode: string;
+  bank_info: string | null;
+  tax_note: string | null;
+  status: string;
+  note: string | null;
+  user_id: string | null;
+  order_count?: number | null;
+  net_total_cent?: string | number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/**
+ * 达人档案 DTO。
+ * @param includeSensitive 是否输出收款信息与税务备注。默认 false（安全兜底）：
+ *   漏传时宁可少展示，也不把银行卡号发给没权限的人。
+ */
+export function kolProfileDtoOf(r: KolProfileRow, includeSensitive = false): KolProfileDto {
+  return {
+    id: String(r.id),
+    modelId: r.model_id == null ? null : String(r.model_id),
+    nickname: r.nickname,
+    realName: r.real_name ?? null,
+    phone: r.phone ?? null,
+    avatarUrl: r.avatar_url ?? null,
+    socials: jsonArrayOf(r.socials).map((s): KolSocialLinkDto => ({
+      platform: String(s.platform ?? ''),
+      account: String(s.account ?? ''),
+      url: s.url == null ? null : String(s.url),
+    })).filter((s) => s.platform && s.account),
+    defaultCommissionBps: r.default_commission_bps == null ? null : Number(r.default_commission_bps),
+    settleMode: r.settle_mode as KolProfileDto['settleMode'],
+    bankInfo: includeSensitive ? (r.bank_info ?? null) : null,
+    taxNote: includeSensitive ? (r.tax_note ?? null) : null,
+    status: r.status as KolProfileDto['status'],
+    note: r.note ?? null,
+    orderCount: Number(r.order_count ?? 0),
+    netTotalCent: Number(r.net_total_cent ?? 0),
+    createdAt: iso(r.created_at), updatedAt: iso(r.updated_at),
+  };
+}
+
+export interface KolOrderRow extends RowDataPacket {
+  id: string;
+  order_no: string;
+  kol_id: string;
+  brand_id: string;
+  kol_nickname_snapshot: string;
+  brand_name_snapshot: string;
+  title: string;
+  type: string;
+  status: string;
+  platforms: unknown;
+  deliverable: string | null;
+  gross_amount_cent: string | number;
+  commission_bps: number;
+  commission_amount_cent: string | number;
+  net_amount_cent: string | number;
+  accept_date: unknown;
+  submit_date: unknown;
+  product_name: string | null;
+  product_value_cent: string | number | null;
+  note: string | null;
+  /** 是否已进批次：由 EXISTS 子查询算出（已作废的批次不算进过） */
+  settled?: number | boolean | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export function kolOrderDtoOf(r: KolOrderRow): KolOrderDto {
+  return {
+    id: String(r.id),
+    orderNo: r.order_no,
+    kolId: String(r.kol_id),
+    kolNickname: r.kol_nickname_snapshot,
+    brandId: String(r.brand_id),
+    brandName: r.brand_name_snapshot,
+    title: r.title,
+    type: r.type as KolOrderDto['type'],
+    status: r.status as KolOrderDto['status'],
+    platforms: asTextArray(r.platforms),
+    deliverable: r.deliverable ?? null,
+    grossCent: Number(r.gross_amount_cent ?? 0),
+    commissionBps: Number(r.commission_bps ?? 0),
+    commissionCent: Number(r.commission_amount_cent ?? 0),
+    netCent: Number(r.net_amount_cent ?? 0),
+    acceptDate: dateOnly(r.accept_date),
+    submitDate: dateOnly(r.submit_date),
+    productName: r.product_name ?? null,
+    productValueCent: r.product_value_cent == null ? null : Number(r.product_value_cent),
+    note: r.note ?? null,
+    settled: Boolean(Number(r.settled ?? 0)),
+    createdAt: iso(r.created_at), updatedAt: iso(r.updated_at),
+  };
+}
+
+export interface KolSettlementRow extends RowDataPacket {
+  id: string;
+  settle_no: string;
+  kol_id: string;
+  kol_nickname_snapshot: string;
+  period_start: unknown;
+  period_end: unknown;
+  gross_amount_cent: string | number;
+  commission_amount_cent: string | number;
+  net_amount_cent: string | number;
+  order_count: number;
+  status: string;
+  paid_at: string | null;
+  paid_by: string | null;
+  paid_by_name?: string | null;
+  paid_method: string | null;
+  paid_ref: string | null;
+  remark: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export function kolSettlementDtoOf(r: KolSettlementRow): KolSettlementDto {
+  return {
+    id: String(r.id),
+    settleNo: r.settle_no,
+    kolId: String(r.kol_id),
+    kolNickname: r.kol_nickname_snapshot,
+    periodStart: dateOnly(r.period_start) ?? '',
+    periodEnd: dateOnly(r.period_end) ?? '',
+    grossCent: Number(r.gross_amount_cent ?? 0),
+    commissionCent: Number(r.commission_amount_cent ?? 0),
+    netCent: Number(r.net_amount_cent ?? 0),
+    orderCount: Number(r.order_count ?? 0),
+    status: r.status as KolSettlementDto['status'],
+    paidAt: r.paid_at ? iso(r.paid_at) : null,
+    paidBy: r.paid_by == null ? null : String(r.paid_by),
+    paidByName: r.paid_by_name ?? null,
+    paidMethod: r.paid_method ?? null,
+    paidRef: r.paid_ref ?? null,
+    remark: r.remark ?? null,
+    createdAt: iso(r.created_at), updatedAt: iso(r.updated_at),
+  };
+}
+
+export interface KolSettlementOrderRow extends RowDataPacket {
+  order_id: string;
+  order_no: string;
+  title: string;
+  brand_name_snapshot: string;
+  accept_date: unknown;
+  submit_date: unknown;
+  gross_amount_cent: string | number;
+  commission_bps: number;
+  commission_amount_cent: string | number;
+  net_amount_cent: string | number;
+}
+
+export function kolSettlementOrderDtoOf(r: KolSettlementOrderRow): KolSettlementOrderDto {
+  return {
+    orderId: String(r.order_id),
+    orderNo: r.order_no,
+    title: r.title,
+    brandName: r.brand_name_snapshot,
+    acceptDate: dateOnly(r.accept_date),
+    submitDate: dateOnly(r.submit_date),
+    grossCent: Number(r.gross_amount_cent ?? 0),
+    commissionBps: Number(r.commission_bps ?? 0),
+    commissionCent: Number(r.commission_amount_cent ?? 0),
+    netCent: Number(r.net_amount_cent ?? 0),
+  };
+}
+

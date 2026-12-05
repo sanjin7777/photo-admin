@@ -90,6 +90,10 @@ export const AUDIT_ACTION: Record<string, string> = {
   COUPON_ISSUE: '发放优惠券', COUPON_REVOKE: '作废优惠券',
   USER_ACCOUNT_DELETE: '注销账号',
   SESSION_AVOID_RULE_UPSERT: '设置回避名单', SESSION_AVOID_RULE_REVOKE: '解除回避名单',
+  KOL_BRAND_UPSERT: '维护品牌', KOL_BRAND_DELETE: '删除品牌',
+  KOL_PROFILE_UPSERT: '维护达人档案', KOL_PROFILE_DELETE: '删除达人档案',
+  KOL_ORDER_UPSERT: '新建或修改商单', KOL_ORDER_STATUS_CHANGE: '商单状态变更',
+  KOL_SETTLEMENT_CREATE: '生成结算批次', KOL_SETTLEMENT_STATUS_CHANGE: '结算状态变更',
 };
 
 /** 审计对象类型也常以英文出现在表格里，统一翻译 */

@@ -11,6 +11,7 @@ import {
 import { api, tokens } from '../api';
 import { useSessionStore } from '../stores/session';
 import { useUiStore } from '../stores/ui';
+import { landingOf } from '../utils/workspace';
 
 const account = ref(''); const password = ref('');
 const errorText = ref('');
@@ -90,7 +91,14 @@ async function submit(): Promise<void> {
     }
     // 过了角色校验才记住：非后台账号记住了也进不来，留着只会在下次填错一次
     persistRemembered();
-    await router.push(safeRedirect(route.query.redirect));
+    /**
+     * 落地页按权限算：只有摄影会权限直接进摄影会，只有 KOL 权限直接进 KOL，
+     * 两边都有才回统一概览（那时顶部会出现切换器）。
+     * 带 redirect 的（被踢下线后重返）优先用 redirect，但同样过一遍 safeRedirect。
+     */
+    const landing = landingOf((c) => caps.capabilities.includes(c));
+    const target = safeRedirect(route.query.redirect);
+    await router.push(target === '/' ? landing : target);
   } catch {
     // 业务错误已由 http.onError 统一弹 ElMessage
   }
@@ -103,7 +111,7 @@ async function submit(): Promise<void> {
       <img :src="logoUrl" alt="猫爪社摄影会" class="h-12 w-12 rounded-2xl object-cover ring-1 ring-slate-200" />
       <div>
         <h1 class="text-2xl font-semibold text-slate-900">猫爪社摄影会</h1>
-        <p class="text-sm text-slate-500">管理后台 · 管理员 / 运营 / 财务登录</p>
+        <p class="text-sm text-slate-500">管理后台 · 管理员 / 运营 / KOL运营 / 财务登录</p>
       </div>
     </div>
     <div class="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -129,7 +137,7 @@ async function submit(): Promise<void> {
         <el-button type="primary" native-type="button" size="large" class="w-full" @click="submit">登录</el-button>
       </el-form>
       <p class="text-xs leading-relaxed text-slate-500">
-        仅管理员 / 运营 / 财务账号可进入；PC 端体验最佳，移动端可查看与简单操作。
+        只有具备后台角色的账号可进入；登录后按权限落在「摄影会」或「KOL 商务」，两边都有则显示切换器。
       </p>
     </div>
     <p class="mt-4 text-center text-xs text-slate-500">
