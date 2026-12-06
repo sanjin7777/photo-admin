@@ -490,6 +490,11 @@ export function mountKol(app: Express): void {
    * ================================================================== */
   admin.get('/overview', read, asyncHandler(async (_req, res) => {
     const month = localMonthRange();
+    // 与趋势图同口径：按「接单日」而不是「录入时间」归月。
+    // 11 月接的单 12 月才补录，业绩应该算在 11 月——否则运营月底赶录单会把上个月的数字改掉。
+    // accept_date 允许为空（直发、电子卡可能不填），空则退回创建时间的本地日期。
+    const monthStart = month.start.slice(0, 10);
+    const monthEnd = month.end.slice(0, 10);
 
     const [monthRows] = await pool.execute<RowDataPacket[]>(
       `SELECT COUNT(*) AS cnt,
@@ -497,8 +502,10 @@ export function mountKol(app: Express): void {
               COALESCE(SUM(commission_amount_cent), 0) AS commission,
               COALESCE(SUM(net_amount_cent), 0) AS net
          FROM kol_orders
-        WHERE created_at >= ? AND created_at < ? AND status <> 'CANCELLED'`,
-      [month.start, month.end],
+        WHERE COALESCE(accept_date, DATE(created_at + INTERVAL 8 HOUR)) >= ?
+          AND COALESCE(accept_date, DATE(created_at + INTERVAL 8 HOUR)) < ?
+          AND status <> 'CANCELLED'`,
+      [monthStart, monthEnd],
     );
 
     const [statusRows] = await pool.execute<RowDataPacket[]>(

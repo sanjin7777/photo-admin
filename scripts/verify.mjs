@@ -3053,6 +3053,8 @@ assert.ok(!/<img :src="url" alt="" class="h-full w-full object-cover" \/>/.test(
     'IMPORT_MAX_ROWS',
     'EXPORT_MAX_ROWS',
     '\\uFEFF',
+    // 概览「本月」必须按接单日归月，与趋势图同口径；按创建时间会被月底补录改掉上月数字
+    'COALESCE(accept_date, DATE(created_at + INTERVAL 8 HOUR)) >= ?',
   ]) {
     assert.ok(kol68.includes(needle), `kol.module.ts 缺少 ${needle}`);
   }
