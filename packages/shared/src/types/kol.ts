@@ -12,6 +12,7 @@ import type { Cent, Id, ISODateTime, Paginated, PageQuery } from './common';
 import type {
   KolOrderStatus,
   KolOrderType,
+  KolPlatform,
   KolProfileStatus,
   KolSettleMode,
   KolSettlementStatus,
@@ -100,6 +101,18 @@ export interface KolModelOptionDto {
 
 /* ---------------- 商单 ---------------- */
 
+/**
+ * 发布链接：一张商单可能在多个平台各投一条，所以单独一张表而不是在商单上存一个 url。
+ * 与商单同时挂在「同一批次」里由 `kol_publish_links` 维护，商单删除时随之级联。
+ */
+export interface KolPublishLinkDto {
+  id: Id;
+  platform: KolPlatform;
+  url: string;
+  note: string | null;
+  createdAt: ISODateTime;
+}
+
 export interface KolOrderDto {
   id: Id;
   orderNo: string;
@@ -111,7 +124,7 @@ export interface KolOrderDto {
   title: string;
   type: KolOrderType;
   status: KolOrderStatus;
-  platforms: string[];
+  platforms: KolPlatform[];
   deliverable: string | null;
   grossCent: Cent;
   /** 分成比例（万分比），建单时固化 */
@@ -125,6 +138,10 @@ export interface KolOrderDto {
   note: string | null;
   /** 是否已进入某个未作废的结算批次：进了就不能再改金额，也不能重复加入 */
   settled: boolean;
+  /** 发布链接条数：列表页按 count 显示徽标，避免为每行单独查一次明细 */
+  publishLinkCount?: number;
+  /** 发布链接明细：只有详情接口会填，列表接口一律为空数组 */
+  publishLinks?: KolPublishLinkDto[];
   createdAt: ISODateTime;
   updatedAt: ISODateTime;
 }
@@ -177,6 +194,8 @@ export interface KolSettlementDto {
   paidByName: string | null;
   paidMethod: string | null;
   paidRef: string | null;
+  /** 转账凭证图片（最多 6 张）：打款后留档，作废批次不清空，便于事后追查 */
+  voucherUrls: string[];
   remark: string | null;
   createdAt: ISODateTime;
   updatedAt: ISODateTime;
@@ -213,4 +232,93 @@ export interface KolOverviewDto {
   monthNetCent: Cent;
   activeKolCount: number;
   activeBrandCount: number;
+  /** 近 6 个月（含本月，东八区自然月）的已完成商单趋势，按月份升序 */
+  trend: KolOverviewMonthDto[];
+  /** 近 6 个月各商单类型的单数与金额，用于看收入结构 */
+  typeBreakdown: KolOverviewTypeDto[];
+}
+
+export interface KolOverviewMonthDto {
+  /** `YYYY-MM` */
+  month: string;
+  orderCount: number;
+  grossCent: Cent;
+  commissionCent: Cent;
+  netCent: Cent;
+}
+
+export interface KolOverviewTypeDto {
+  type: KolOrderType;
+  orderCount: number;
+  grossCent: Cent;
+  commissionCent: Cent;
+}
+
+/* ---------------- Excel 批量导入商单 ---------------- */
+
+export interface KolOrderImportRawDto {
+  kolNickname: string;
+  brandName: string;
+  title: string;
+  type: string;
+  platforms: string;
+  deliverable: string;
+  grossYuan: string;
+  commissionPercent: string;
+  acceptDate: string;
+  submitDate: string;
+  productName: string;
+  productValueYuan: string;
+  note: string;
+}
+
+export interface KolOrderImportRowDto {
+  /** Excel 行号（表头是第 1 行，第一条数据是第 2 行），报错时对得上用户看到的行 */
+  row: number;
+  status: 'OK' | 'WARN' | 'ERROR';
+  messages: string[];
+  raw: KolOrderImportRawDto;
+  /**
+   * 「投放平台」按中文别名解析出的平台代码。
+   *
+   * 提交时直接用这一份，不要让前端再拿 `raw.platforms` 自己拆：拆分规则、
+   * 别名表、去重都在服务端一处，前端再拆一遍必然出现「预检说 OK、提交却报平台非法」。
+   */
+  platforms: KolPlatform[];
+  /**
+   * 「类型」按中文别名解析出的枚举值。
+   *
+   * 与 `platforms` 同一个理由：提交时不要拿 `raw.type`（那是「付费 / 置换」这类中文）
+   * 直接当枚举发，否则提交必然被 schema 拒掉。
+   */
+  type: KolOrderType | null;
+  /** 解析成功时的预览金额，用户导前能看到「公司抽多少、达人拿多少」 */
+  grossCent: number | null;
+  commissionBps: number | null;
+  commissionCent: number | null;
+  netCent: number | null;
+  /** 匹配到的达人/品牌 id，ERROR 行为 null */
+  kolId: Id | null;
+  brandId: Id | null;
+}
+
+export interface KolOrderImportPreviewDto {
+  columns: string[];
+  unknownColumns: string[];
+  total: number;
+  ok: number;
+  warn: number;
+  error: number;
+  rows: KolOrderImportRowDto[];
+  fatal: string[];
+}
+
+export interface KolOrderImportFailureDto {
+  row: number;
+  message: string;
+}
+
+export interface KolOrderImportResultDto {
+  created: number;
+  failed: KolOrderImportFailureDto[];
 }

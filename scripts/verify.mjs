@@ -3014,4 +3014,121 @@ assert.ok(!/<img :src="url" alt="" class="h-full w-full object-cover" \/>/.test(
     'mock 须有只含 KOL 权限的演示账号，才能验单边工作台');
 }
 
-console.log(`VERIFY_OK: 67 组断言通过（角色边界/导入/Mock/三块图区/模特独立建档/时段冲突/枚举对齐/邀请码/多名额/手机号移除/会员授予/图片上传/乱码修复/图片诊断/编辑弹窗回填/调账一步化/重置密码/3001修复/改密与强制改密/退款资金链与协议与限流/投票开放与状态回填/投票解耦与流水与报名展示/海报导出与二维码配置/网站与客服二维码/海报标题配置/前台双 Tab 与截止只读/优惠券/积分化与协议同意/注册隐藏与退款场次与权限日志/手动录入与后台易用性/后台整体优化/下拉选人与默认值与时段名额与导出/赠送积分/报名来源与退款渠道/投票图片灯箱/人工报名门槛/模特身高三围会员可见/场景库/会话延长与无操作提示/列表行内门槛与客户端票数手动刷新/投票直接关联模特与全系统去会员诱导/投票结果缩略图与名额名单弹窗/后台自助改密/场次模特照片取自模特库/海报设计器与版式持久化/双模特各自照片与服装/部署打包路径/工程化与真分页/昵称必显/幂等重放与冲突详情透传/普通用户待支付流程/近期排序与游客信息隐藏/取消后收款拦截与线下退款提示/每场人数比/海报多配色与设计器工作台/场次高度自适应与溢出修复/文字排版与效果与锁定及三栏布局/后台取消不受取消窗口限制/同场次内更换时间段/记住账号密码/已结束场次展示状态/驾驶舱代拍容量与下拉瘦身/后台列表图片可放大/KOL商务分区；DDL ${tables.length} 表 / 种子 ${seedTables.length} 表一致；双端能力名对齐`);
+/* ==================================================================
+ * 第 68 组：KOL P2（概览图表 / 发布链接 / 结算凭证 / Excel 导入 / CSV 导出）
+ * ================================================================== */
+{
+  // 68.1 纯函数：金额解析不能走浮点乘法
+  assert.equal(S.parseYuanToCent('19.99'), 1999, '19.99 元应为 1999 分（浮点乘法会得到 1998.9999…）');
+  assert.equal(S.parseYuanToCent('1,234.56'), 123456, '带千分位逗号也要能解析');
+  assert.equal(S.parseYuanToCent('¥ 12.3'), 1230, '带 ¥ 与空格、一位小数要补齐');
+  assert.equal(S.parseYuanToCent(''), null, '空串不是 0，是「没填」');
+  assert.equal(S.parseYuanToCent('abc'), null, '非法输入返回 null');
+  assert.equal(S.parseKolOrderType('置换'), 'EXCHANGE', '中文别名要能映射到枚举');
+  assert.equal(S.parseKolOrderType('费用+产品'), 'PAID_PRODUCT');
+  assert.equal(S.parseKolOrderType('不存在的类型'), null);
+  // 平台是封闭枚举：人填的永远是中文，库里只存代码，认不出必须报错而不是猜一个
+  assert.equal(S.parsePlatform('小红书'), 'XIAOHONGSHU', '中文平台名要能认成代码');
+  assert.equal(S.parsePlatform('XHS'), 'XIAOHONGSHU', '口语缩写也要认');
+  assert.equal(S.parsePlatform('douyin'), 'DOUYIN', '代码大小写不敏感');
+  assert.equal(S.parsePlatform('公众号'), null, '认不出的平台必须是 null，不能落到 OTHER');
+  const plat68 = S.parsePlatforms('小红书、抖音, 微信 / B站');
+  assert.deepEqual(plat68.codes, ['XIAOHONGSHU', 'DOUYIN', 'BILIBILI'], '能认的都要保留且去重');
+  assert.deepEqual(plat68.unknown, ['微信'], '认不出的单独返回，交给调用方报错');
+  assert.deepEqual(S.parsePlatforms('小红书，小红书').codes, ['XIAOHONGSHU'], '重复平台要去重');
+  const months = S.kolMonthKeysBack(6);
+  assert.equal(months.length, 6, '近 6 个月应返回 6 个键');
+  assert.deepEqual([...months].sort(), months, '月份键必须升序，否则折线会连错');
+  assert.match(months[5], /^\d{4}-\d{2}$/, '月份键格式须为 YYYY-MM');
+
+  // 68.2 服务端：导入、链接、凭证、导出
+  const kol68 = read('apps/server/src/modules/kol.module.ts');
+  for (const needle of [
+    "admin.get('/orders/import/template'",
+    "admin.post('/orders/import/preview'",
+    "admin.post('/orders/import/commit'",
+    "admin.put('/orders/:id/links'",
+    "admin.put('/settlements/:id/vouchers'",
+    "admin.post('/exports'",
+    'IMPORT_MAX_ROWS',
+    'EXPORT_MAX_ROWS',
+    '\\uFEFF',
+  ]) {
+    assert.ok(kol68.includes(needle), `kol.module.ts 缺少 ${needle}`);
+  }
+  // 导入路由必须排在 /orders/:id 之前，否则 import 会被当成商单 id 匹配走
+  assert.ok(
+    kol68.indexOf("admin.get('/orders/import/template'") < kol68.indexOf("admin.get('/orders/:id'"),
+    '导入路由必须注册在 /orders/:id 之前',
+  );
+  // 链接保存必须整组替换（事务内先删后插），不能逐条 upsert 留下脏行
+  assert.ok(kol68.includes('DELETE FROM kol_publish_links WHERE order_id = ?'),
+    '保存发布链接须先清空旧链接');
+  assert.ok(kol68.includes('KOL_SETTLEMENT_VOUCHER'), '上传凭证须留审计');
+
+  // 68.3 迁移 035
+  const mig68 = read('apps/server/src/migrations/035_kol_links_and_vouchers.sql');
+  assert.ok(mig68.includes('CREATE TABLE IF NOT EXISTS kol_publish_links'), '迁移须建链接表');
+  assert.ok(/ALTER TABLE kol_settlements[\s\S]{0,80}?ADD COLUMN voucher_urls JSON/.test(mig68),
+    '结算表须加凭证列');
+  assert.ok(mig68.includes('UNIQUE KEY uk_kol_link_order_platform')
+    || mig68.includes('idx_kol_link_order'), '链接表须有查询索引');
+
+  // 68.4 契约层：导出目标与 schema
+  const schemasKol68 = read('packages/shared/src/schemas/kol.ts');
+  assert.ok(schemasKol68.includes("KOL_EXPORT_TARGETS = ['kol_orders', 'kol_settlements']"),
+    '导出目标须限定在这两张表');
+  assert.ok(schemasKol68.includes('kolOrderLinksSchema'), '缺发布链接 schema');
+  assert.ok(schemasKol68.includes('kolSettlementVouchersSchema'), '缺凭证 schema');
+  // URL 必须限定协议，否则 `javascript:` 会被当成链接存进去再喂给 <a href>
+  assert.ok(/kolOrderLinksSchema[\s\S]{0,400}?https\?/.test(schemasKol68),
+    '发布链接必须校验 http(s) 协议');
+
+  // 68.5 后台页面
+  const overview68 = read('apps/admin/src/views/kol/KolOverviewView.vue');
+  assert.ok(overview68.includes("import CkChart from '../../components/cockpit/CkChart.vue'"),
+    '概览须复用驾驶舱的 CkChart，不要另引一份 echarts');
+  assert.ok(overview68.includes('trendOption') && overview68.includes('typeOption'),
+    '概览须有趋势与类型分布两个图表');
+  assert.ok(overview68.includes('hasTrend'), '无数据时须给空态而不是画一个空坐标系');
+
+  const orders68 = read('apps/admin/src/views/kol/KolOrdersView.vue');
+  for (const needle of ['openLinks', 'saveLinks', 'previewImport', 'commitImport', 'exportCsv', 'downloadTemplate']) {
+    assert.ok(orders68.includes(needle), `商单页缺少 ${needle}`);
+  }
+  assert.ok(orders68.includes('input.value = \'\''), '选过同一个文件再选须能再次触发 change');
+  // 空行要丢掉：否则运营加了行又没填，提交会被 schema 拒掉
+  assert.ok(orders68.includes("r.url.trim() !== ''"), '保存链接须丢弃空行');
+
+  const settle68 = read('apps/admin/src/views/kol/KolSettlementsView.vue');
+  assert.ok(settle68.includes('saveVouchers'), '结算详情须能保存凭证');
+  assert.ok(settle68.includes('ImageUploader'), '凭证上传须复用图片上传组件');
+  assert.ok(settle68.includes('exportCsv'), '结算页须有导出入口');
+
+  // 68.6 mock 镜像
+  const mock68 = read('mock/index.ts');
+  for (const needle of [
+    '/admin/kol/orders/import/preview',
+    '/admin/kol/orders/import/commit',
+    'orderLinks',
+    'settleVouchers',
+    '/admin/kol/exports',
+    'voucherUrls',
+    'publishLinkCount',
+  ]) {
+    assert.ok(mock68.includes(needle), `mock 须镜像 ${needle}`);
+  }
+  // 平台代码必须是真实枚举值：mock 里写 'XHS' 这类缩写会让下拉选中项退化成英文代码
+  assert.ok(!mock68.includes("'XHS'"), "mock 不得使用 'XHS' 这类非枚举平台代码");
+  assert.ok(mock68.includes("'XIAOHONGSHU'"), 'mock 的平台须用 XIAOHONGSHU');
+
+  // 68.7 契约层把平台收成封闭枚举（否则 小红书 / XHS / xiaohongshu 三种写法会并存）
+  const kolSchema68 = read('packages/shared/src/schemas/kol.ts');
+  assert.ok(kolSchema68.includes('z.enum(KOL_PLATFORMS'), '商单与链接的平台须用 z.enum(KOL_PLATFORMS) 收口');
+  // 达人社交账号的 platform 允许自由字符串（模特库带入的数据不一定是这几个平台），
+  // 但「发布链接」的平台必须走枚举 —— 它要参与按平台统计
+  assert.ok(!kolSchema68.includes("platform: z.string().trim().min(1, '请选择平台')"),
+    '发布链接的平台不得仍用自由字符串');
+}
+
+console.log(`VERIFY_OK: 68 组断言通过（角色边界/导入/Mock/三块图区/模特独立建档/时段冲突/枚举对齐/邀请码/多名额/手机号移除/会员授予/图片上传/乱码修复/图片诊断/编辑弹窗回填/调账一步化/重置密码/3001修复/改密与强制改密/退款资金链与协议与限流/投票开放与状态回填/投票解耦与流水与报名展示/海报导出与二维码配置/网站与客服二维码/海报标题配置/前台双 Tab 与截止只读/优惠券/积分化与协议同意/注册隐藏与退款场次与权限日志/手动录入与后台易用性/后台整体优化/下拉选人与默认值与时段名额与导出/赠送积分/报名来源与退款渠道/投票图片灯箱/人工报名门槛/模特身高三围会员可见/场景库/会话延长与无操作提示/列表行内门槛与客户端票数手动刷新/投票直接关联模特与全系统去会员诱导/投票结果缩略图与名额名单弹窗/后台自助改密/场次模特照片取自模特库/海报设计器与版式持久化/双模特各自照片与服装/部署打包路径/工程化与真分页/昵称必显/幂等重放与冲突详情透传/普通用户待支付流程/近期排序与游客信息隐藏/取消后收款拦截与线下退款提示/每场人数比/海报多配色与设计器工作台/场次高度自适应与溢出修复/文字排版与效果与锁定及三栏布局/后台取消不受取消窗口限制/同场次内更换时间段/记住账号密码/已结束场次展示状态/驾驶舱代拍容量与下拉瘦身/后台列表图片可放大/KOL商务分区/KOL图表与链接与凭证与导入导出；DDL ${tables.length} 表 / 种子 ${seedTables.length} 表一致；双端能力名对齐`);

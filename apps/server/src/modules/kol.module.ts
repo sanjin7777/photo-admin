@@ -20,6 +20,8 @@
  */
 import type { Express } from 'express';
 import { Router } from 'express';
+import multer from 'multer';
+import * as XLSX from 'xlsx';
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import {
   API_BASE_PATH,
@@ -30,8 +32,17 @@ import {
   canTransition,
   kolBrandListQuerySchema,
   kolBrandSchema,
+  kolExportSchema,
+  kolMonthKeysBack,
+  kolOrderTypeLabel,
+  kolSettlementStatusLabel,
+  labelOf,
+  parsePlatforms,
+  PLATFORM_LABELS,
   kolOrderActionSchema,
   kolOrderCreateSchema,
+  kolOrderImportCommitSchema,
+  kolOrderLinksSchema,
   kolOrderListQuerySchema,
   kolOrderUpdateSchema,
   kolProfileListQuerySchema,
@@ -39,25 +50,37 @@ import {
   kolSettlementActionSchema,
   kolSettlementCreateSchema,
   kolSettlementListQuerySchema,
+  kolSettlementVouchersSchema,
   kolOrderNo,
   kolSettleNo,
+  parseCommissionPercent,
+  parseKolOrderType,
+  parseYuanToCent,
   splitCommission,
   sumSplits,
   type KolBrandPayload,
+  type KolExportPayload,
   type KolOrderActionPayload,
   type KolOrderCreatePayload,
+  type KolOrderImportCommitPayload,
+  type KolOrderImportPreviewDto,
+  type KolOrderImportRawDto,
+  type KolOrderImportRowDto,
+  type KolOrderLinksPayload,
   type KolOrderListQueryInput,
   type KolOrderStatus,
   type KolOrderUpdatePayload,
   type KolProfilePayload,
+  type KolPublishLinkDto,
   type KolSettlementActionPayload,
   type KolSettlementCreatePayload,
+  type KolSettlementVouchersPayload,
   type KolSplit,
 } from '@photo/shared';
 import { pool, withTransaction } from '../db/pool';
 import { authenticate } from '../middleware/auth';
 import { requireCapabilities } from '../middleware/authorize';
-import { getIdentity } from '../middleware/context';
+import { getIdentity, getTraceId } from '../middleware/context';
 import { asyncHandler } from '../middleware/error';
 import { validateBody, validateQuery } from '../middleware/validate';
 import { auditOf } from '../middleware/audit';
@@ -65,6 +88,7 @@ import {
   kolBrandDtoOf,
   kolOrderDtoOf,
   kolProfileDtoOf,
+  kolPublishLinkDtoOf,
   kolSettlementDtoOf,
   kolSettlementOrderDtoOf,
   pageArgsOf,
@@ -72,10 +96,11 @@ import {
   type KolBrandRow,
   type KolOrderRow,
   type KolProfileRow,
+  type KolPublishLinkRow,
   type KolSettlementOrderRow,
   type KolSettlementRow,
 } from '../domain/dto';
-import { toSqlDateTime } from '../utils/datetime';
+import { toSqlDateTime, fromSqlDateTime } from '../utils/datetime';
 import { sendOk } from '../utils/response';
 
 /** 东八区固定偏移（Asia/Shanghai 无夏令时，全系统只用这一个时区） */
@@ -98,7 +123,8 @@ const NOT_SETTLED_SQL = `NOT EXISTS (
 )`;
 
 /** 商单 SELECT 片段（列表/详情共用，避免两处字段口径漂移） */
-const ORDER_SELECT = `SELECT o.*, (NOT (${NOT_SETTLED_SQL})) AS settled`;
+const ORDER_SELECT = `SELECT o.*, (NOT (${NOT_SETTLED_SQL})) AS settled,
+  (SELECT COUNT(*) FROM kol_publish_links l WHERE l.order_id = o.id) AS publish_link_count`;
 
 /** 当前本地自然月的 UTC 半开区间 `[start, end)` */
 function localMonthRange(now: Date = new Date()): { start: string; end: string } {
@@ -154,8 +180,8 @@ function amountColumnsOf(grossCent: number, commissionBps: number): {
   };
 }
 
-/** 下一个商单号：`KOL-YYYY-0001`。唯一性最终由 uk_kol_order_no 兜底 */
-async function nextOrderNo(): Promise<string> {
+/** 下一个商单序号的数字部分（导入时一次算出基准，之后顺序递增，避免每行都查一次） */
+async function nextOrderSeq(): Promise<number> {
   const year = localYear();
   const prefix = `KOL-${year}-`;
   const [rows] = await pool.execute<RowDataPacket[]>(
@@ -164,7 +190,12 @@ async function nextOrderNo(): Promise<string> {
   );
   // 单号左侧补零到 4 位，所以字符串倒序等于序号倒序
   const last = rows[0] ? Number(String(rows[0].order_no).slice(prefix.length)) : 0;
-  return kolOrderNo(year, (Number.isFinite(last) ? last : 0) + 1);
+  return (Number.isFinite(last) ? last : 0) + 1;
+}
+
+/** 下一个商单号：`KOL-YYYY-0001`。唯一性最终由 uk_kol_order_no 兜底 */
+async function nextOrderNo(): Promise<string> {
+  return kolOrderNo(localYear(), await nextOrderSeq());
 }
 
 /** 下一个结算单号：`JS-YYYY-MM-K001`（在事务内取，避免与并发批次撞号） */
@@ -180,6 +211,270 @@ async function nextSettleNo(conn: PoolConnection): Promise<string> {
   );
   const last = rows[0] ? Number(String(rows[0].settle_no).slice(prefix.length)) : 0;
   return kolSettleNo(year, month, (Number.isFinite(last) ? last : 0) + 1);
+}
+
+/* ------------------------------------------------------------------
+ * Excel 批量导入商单
+ * ------------------------------------------------------------------ */
+
+/** 模板表头。顺序即模板列顺序，改动要同步 parseImportWorkbook 的别名表 */
+const KOL_IMPORT_HEADER = [
+  '达人昵称', '品牌名', '内容', '类型', '投放平台', '交付要求',
+  '品牌付(元)', '抽成比例(%)', '接单日', '交稿日', '产品名称', '产品价值(元)', '备注',
+] as const;
+
+/** 单次导入上限与文件大小上限：会员导入是 500 行，商单字段更多，压到 200 行 */
+const IMPORT_MAX_ROWS = 200;
+const IMPORT_MAX_FILE_BYTES = 5 * 1024 * 1024;
+
+/** 导出上限：与 /admin/exports 一致，一次最多 5000 行 */
+const EXPORT_MAX_ROWS = 5000;
+
+/** CSV 单元格转义：含逗号/引号/换行才加引号，内部引号翻倍 */
+function csvCell(value: unknown): string {
+  const s = value == null ? '' : String(value);
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+/** 分 → 元的两位小数字符串（导出用，不带 ¥ 与千分位，便于再进 Excel 计算） */
+function yuanOf(cent: unknown): string {
+  return (Number(cent ?? 0) / 100).toFixed(2);
+}
+
+/** 万分比 → 百分比数字串：3000 → `30`、2550 → `25.5`（导出列显示「抽成比例(%)」） */
+function rawBpsText(bps: number): string {
+  return (bps / 100).toFixed(2).replace(/\.?0+$/, '');
+}
+
+/** 表头归一化：去掉所有空白，全角括号转半角，便于「品牌付（元）」这类手改也能认出来 */
+function normHeader(raw: unknown): string {
+  return String(raw ?? '')
+    .replace(/\s+/g, '')
+    .replace(/（/g, '(')
+    .replace(/）/g, ')')
+    .toLowerCase();
+}
+
+/** 表头 → 字段。同一个字段给几种常见写法，用户改表头不至于全表报错 */
+const IMPORT_FIELD_OF: Record<string, keyof KolOrderImportRawDto> = {
+  达人昵称: 'kolNickname', 达人: 'kolNickname', 达人名: 'kolNickname',
+  品牌名: 'brandName', 品牌: 'brandName',
+  内容: 'title', 标题: 'title', 商单标题: 'title', 商单内容: 'title',
+  类型: 'type', 商单类型: 'type',
+  投放平台: 'platforms', 平台: 'platforms',
+  交付要求: 'deliverable', 交付内容: 'deliverable',
+  '品牌付(元)': 'grossYuan', 品牌付: 'grossYuan', 金额: 'grossYuan', '金额(元)': 'grossYuan',
+  '抽成比例(%)': 'commissionPercent', 抽成比例: 'commissionPercent', '抽成(%)': 'commissionPercent', 抽成: 'commissionPercent',
+  接单日: 'acceptDate', 接单日期: 'acceptDate',
+  交稿日: 'submitDate', 交稿日期: 'submitDate',
+  产品名称: 'productName',
+  '产品价值(元)': 'productValueYuan', 产品价值: 'productValueYuan',
+  备注: 'note',
+};
+
+function emptyImportRaw(): KolOrderImportRawDto {
+  return {
+    kolNickname: '', brandName: '', title: '', type: '', platforms: '', deliverable: '',
+    grossYuan: '', commissionPercent: '', acceptDate: '', submitDate: '',
+    productName: '', productValueYuan: '', note: '',
+  };
+}
+
+/** 单元格 → 展示字符串：Excel 的日期是 Date 对象，直接 String() 会得到 GMT 文本 */
+function cellText(v: unknown): string {
+  if (v == null) return '';
+  if (v instanceof Date) {
+    // Excel 里没人会在日期上带时区，用 UTC 取值才不会因为本地偏移差一天
+    const y = v.getUTCFullYear();
+    const m = String(v.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(v.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  return String(v).trim();
+}
+
+/** 日期文本 → `YYYY-MM-DD`；接受 `2026-12-1`、`2026/12/01` 这类写法，认不出返回 null */
+function dateTextOf(v: unknown): string | null {
+  const s = cellText(v);
+  if (!s) return null;
+  const m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(s);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+/**
+ * 投放平台串 → 平台代码数组。
+ *
+ * 只认 `parsePlatform` 认得出来的写法；认不出的交给调用方报错，
+ * 不静默丢弃——丢一个「小红书」用户根本看不出来统计少了什么。
+ */
+function platformsOf(text: string): { codes: string[]; unknown: string[] } {
+  return parsePlatforms(text);
+}
+
+/**
+ * 解析工作簿并逐行预检。
+ * 与会员导入同一套路：**先预检再提交**，让用户在导入前看到哪一行有问题、金额算成多少。
+ */
+async function parseImportWorkbook(buffer: Buffer): Promise<KolOrderImportPreviewDto> {
+  const empty = (fatal: string[]): KolOrderImportPreviewDto => ({
+    columns: [], unknownColumns: [], total: 0, ok: 0, warn: 0, error: 0, rows: [], fatal,
+  });
+
+  let workbook: XLSX.WorkBook;
+  try {
+    workbook = XLSX.read(buffer, { type: 'buffer', cellDates: true });
+  } catch {
+    return empty(['文件无法解析，请确认是 .xlsx / .xls / .csv 格式']);
+  }
+  const sheetName = workbook.SheetNames[0];
+  if (!sheetName) return empty(['文件中没有工作表']);
+  const sheet = workbook.Sheets[sheetName]!;
+  const aoa = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: true, defval: null, blankrows: false });
+  if (!aoa.length) return empty(['工作表是空的']);
+
+  const header = (aoa[0] as unknown[]).map((c) => String(c ?? '').trim());
+  const mapped = header.map((h) => IMPORT_FIELD_OF[normHeader(h)]);
+  const known = new Set(mapped.filter(Boolean) as Array<keyof KolOrderImportRawDto>);
+  const unknownColumns = header.filter((h, i) => h && !mapped[i]);
+  const missing: string[] = [];
+  if (!known.has('kolNickname')) missing.push('达人昵称');
+  if (!known.has('brandName')) missing.push('品牌名');
+  if (!known.has('title')) missing.push('内容');
+  if (!known.has('grossYuan')) missing.push('品牌付(元)');
+  if (missing.length) {
+    return { ...empty([`缺少必需的列：${missing.join('、')}。请先下载模板`]), columns: header, unknownColumns };
+  }
+
+  const body = aoa.slice(1) as unknown[][];
+  if (body.length > IMPORT_MAX_ROWS) {
+    return {
+      ...empty([`单次最多导入 ${IMPORT_MAX_ROWS} 行，当前 ${body.length} 行，请拆分后再试`]),
+      columns: header, unknownColumns, total: body.length,
+    };
+  }
+
+  // 达人按昵称、品牌按名字匹配：Excel 里填 id 不现实，填名字才是运营的习惯
+  const [kolRows] = await pool.execute<RowDataPacket[]>(
+    `SELECT id, nickname, status, default_commission_bps FROM kol_profiles WHERE deleted_at IS NULL`,
+  );
+  const [brandRows] = await pool.execute<RowDataPacket[]>(
+    `SELECT id, name FROM kol_brands WHERE deleted_at IS NULL`,
+  );
+  const kolOf = new Map(kolRows.map((k) => [String(k.nickname).trim(), k]));
+  const brandOf = new Map(brandRows.map((b) => [String(b.name).trim(), b]));
+
+  const rows: KolOrderImportRowDto[] = [];
+  const seen = new Map<string, number>();
+
+  body.forEach((cells, idx) => {
+    const excelRow = idx + 2; // 表头是第 1 行
+    const raw = emptyImportRaw();
+    mapped.forEach((field, i) => {
+      if (field) raw[field] = cellText(cells[i]);
+    });
+    const blank = Object.values(raw).every((v) => !v);
+    if (blank) return;
+
+    const messages: string[] = [];
+    let status: 'OK' | 'WARN' | 'ERROR' = 'OK';
+
+    const kol = kolOf.get(raw.kolNickname);
+    const brand = brandOf.get(raw.brandName);
+    if (!raw.kolNickname) { messages.push('达人昵称必填'); status = 'ERROR'; }
+    else if (!kol) { messages.push(`达人「${raw.kolNickname}」不存在，请先在达人档案里建档`); status = 'ERROR'; }
+    else if (kol.status !== 'ACTIVE') { messages.push(`达人「${raw.kolNickname}」已暂停合作`); status = 'ERROR'; }
+
+    if (!raw.brandName) { messages.push('品牌名必填'); status = 'ERROR'; }
+    else if (!brand) { messages.push(`品牌「${raw.brandName}」不存在，请先在品牌管理里建档`); status = 'ERROR'; }
+
+    if (!raw.title) { messages.push('内容必填'); status = 'ERROR'; }
+
+    const type = parseKolOrderType(raw.type);
+    if (raw.type && !type) { messages.push(`类型「${raw.type}」无法识别（应为 付费 / 费用+产品 / 置换 / 直发 / 电子卡）`); status = 'ERROR'; }
+
+    const platformParse = platformsOf(raw.platforms);
+    if (platformParse.unknown.length) {
+      messages.push(`投放平台「${platformParse.unknown.join('、')}」无法识别（可用：${Object.values(PLATFORM_LABELS).join(' / ')}）`);
+      status = 'ERROR';
+    }
+
+    const grossCent = parseYuanToCent(raw.grossYuan);
+    if (grossCent == null) { messages.push(`品牌付「${raw.grossYuan}」无法识别，请填数字（元）`); status = 'ERROR'; }
+    else if (grossCent < 0) { messages.push('品牌付不能为负'); status = 'ERROR'; }
+
+    // 比例留空 → 用档案默认值；档案也没设就是硬错误（建单接口同样会拒）
+    let bps: number | null = null;
+    if (raw.commissionPercent) {
+      bps = parseCommissionPercent(raw.commissionPercent);
+      if (bps == null) { messages.push(`抽成比例「${raw.commissionPercent}」应为 0–100 的数字`); status = 'ERROR'; }
+    } else if (kol && kol.default_commission_bps != null) {
+      bps = Number(kol.default_commission_bps);
+      messages.push(`抽成比例留空，按档案默认 ${bps / 100}%`);
+      if (status === 'OK') status = 'WARN';
+    } else {
+      messages.push('抽成比例留空，且该达人档案没有默认比例');
+      status = 'ERROR';
+    }
+
+    const acceptDate = raw.acceptDate ? dateTextOf(raw.acceptDate) : null;
+    if (raw.acceptDate && !acceptDate) { messages.push(`接单日「${raw.acceptDate}」无法识别（建议 2026-12-01）`); status = 'ERROR'; }
+    const submitDate = raw.submitDate ? dateTextOf(raw.submitDate) : null;
+    if (raw.submitDate && !submitDate) { messages.push(`交稿日「${raw.submitDate}」无法识别（建议 2026-12-10）`); status = 'ERROR'; }
+    if (acceptDate && submitDate && submitDate < acceptDate) {
+      messages.push('交稿日早于接单日'); status = 'ERROR';
+    }
+
+    let productValueCent: number | null = null;
+    if (raw.productValueYuan) {
+      productValueCent = parseYuanToCent(raw.productValueYuan);
+      if (productValueCent == null) { messages.push(`产品价值「${raw.productValueYuan}」无法识别`); status = 'ERROR'; }
+    }
+
+    // 同文件内重复：同一达人 + 同一品牌 + 同一内容，基本可以断定是复制粘贴带出来的
+    const key = `${raw.kolNickname}|${raw.brandName}|${raw.title}`;
+    const dupRow = seen.get(key);
+    if (dupRow) { messages.push(`与第 ${dupRow} 行重复`); status = 'ERROR'; }
+    else seen.set(key, excelRow);
+
+    let commissionCent: number | null = null;
+    let netCent: number | null = null;
+    if (status !== 'ERROR' && grossCent != null && bps != null) {
+      const split = splitCommission(grossCent, bps);
+      commissionCent = split.commissionCent;
+      netCent = split.netCent;
+    }
+
+    rows.push({
+      row: excelRow,
+      status,
+      messages,
+      raw,
+      platforms: platformParse.codes as KolOrderImportRowDto['platforms'],
+      type: type ?? null,
+      grossCent,
+      commissionBps: bps,
+      commissionCent,
+      netCent,
+      kolId: kol ? String(kol.id) : null,
+      brandId: brand ? String(brand.id) : null,
+    });
+  });
+
+  return {
+    columns: header,
+    unknownColumns,
+    total: rows.length,
+    ok: rows.filter((r) => r.status === 'OK').length,
+    warn: rows.filter((r) => r.status === 'WARN').length,
+    error: rows.filter((r) => r.status === 'ERROR').length,
+    rows,
+    fatal: [],
+  };
 }
 
 export function mountKol(app: Express): void {
@@ -233,6 +528,53 @@ export function mountKol(app: Express): void {
     );
 
     const m = monthRows[0] ?? {};
+
+    /*
+     * 近 6 个月趋势：只算已完成。
+     * 「已完成」在这套流程里等于「品牌已付款、该分给达人的钱也定了」，
+     * 把进行中/已交付的单算进收入，会让曲线在月底看起来虚高。
+     * 月份按东八区：DATE 列本身是本地日期，直接用 DATE_FORMAT；
+     * 没有接单日的单退回用创建时间（+8 小时换算成本地再取月）。
+     */
+    const monthKeys = kolMonthKeysBack(6);
+    const [trendRows] = await pool.execute<RowDataPacket[]>(
+      `SELECT COALESCE(DATE_FORMAT(o.accept_date, '%Y-%m'),
+                       DATE_FORMAT(o.created_at + INTERVAL 8 HOUR, '%Y-%m')) AS ym,
+              COUNT(*) AS cnt,
+              COALESCE(SUM(o.gross_amount_cent), 0) AS gross,
+              COALESCE(SUM(o.commission_amount_cent), 0) AS commission,
+              COALESCE(SUM(o.net_amount_cent), 0) AS net
+         FROM kol_orders o
+        WHERE o.status = 'COMPLETED'
+          AND COALESCE(o.accept_date, DATE(o.created_at + INTERVAL 8 HOUR)) >= ?
+        GROUP BY ym`,
+      [`${monthKeys[0]}-01`],
+    );
+    // 补齐没有数据的月份：否则折线会把「两个月前」和「这个月」连成相邻两点
+    const trend = monthKeys.map((month) => {
+      const row = trendRows.find((r) => String(r.ym) === month);
+      return {
+        month,
+        orderCount: Number(row?.cnt ?? 0),
+        grossCent: Number(row?.gross ?? 0),
+        commissionCent: Number(row?.commission ?? 0),
+        netCent: Number(row?.net ?? 0),
+      };
+    });
+
+    /* 收入结构：近 6 个月非取消单按类型分组。
+     * 这里**不**只算已完成——看的是「最近在接什么活」，进行中的也该计入。 */
+    const [typeRows] = await pool.execute<RowDataPacket[]>(
+      `SELECT o.type, COUNT(*) AS cnt,
+              COALESCE(SUM(o.gross_amount_cent), 0) AS gross,
+              COALESCE(SUM(o.commission_amount_cent), 0) AS commission
+         FROM kol_orders o
+        WHERE o.status <> 'CANCELLED'
+          AND COALESCE(o.accept_date, DATE(o.created_at + INTERVAL 8 HOUR)) >= ?
+        GROUP BY o.type`,
+      [`${monthKeys[0]}-01`],
+    );
+
     sendOk(res, {
       monthOrderCount: Number(m.cnt ?? 0),
       monthGrossCent: Number(m.gross ?? 0),
@@ -244,6 +586,13 @@ export function mountKol(app: Express): void {
       pendingPayCent: Number(pendingPay[0]?.net ?? 0),
       activeKolCount: Number(kolCount[0]?.cnt ?? 0),
       activeBrandCount: Number(brandCount[0]?.cnt ?? 0),
+      trend,
+      typeBreakdown: typeRows.map((r) => ({
+        type: String(r.type),
+        orderCount: Number(r.cnt ?? 0),
+        grossCent: Number(r.gross ?? 0),
+        commissionCent: Number(r.commission ?? 0),
+      })),
     });
   }));
 
@@ -574,12 +923,160 @@ export function mountKol(app: Express): void {
     sendOk(res, paginatedOf(rows.map(kolOrderDtoOf), Number(counts[0]?.total ?? 0), page, pageSize));
   }));
 
+  /* ------------------------------------------------------------------
+   * Excel 批量导入（必须注册在 /orders/:id 之前，否则 'import' 会被当成 id）
+   * ------------------------------------------------------------------ */
+  const importUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: IMPORT_MAX_FILE_BYTES, files: 1 },
+  });
+
+  admin.get('/orders/import/template', write, asyncHandler(async (_req, res) => {
+    const header = [...KOL_IMPORT_HEADER];
+    const sample = [
+      ['犬了个牙', '星野咖啡', '秋季新品开箱', '付费', '小红书,抖音', '1 条图文 + 1 条短视频', '3000', '30', '2026-12-01', '2026-12-10', '', '', '新客试合作'],
+      ['小爪', '云上花艺', '花艺拍摄', '置换', '视频号', '1 条视频', '0', '0', '2026-12-05', '', '永生花礼盒', '599', '置换无费用'],
+    ];
+    const sheet = XLSX.utils.aoa_to_sheet([header, ...sample]);
+    sheet['!cols'] = header.map((h) => ({ wch: Math.max(10, Math.min(28, h.length * 2 + 4)) }));
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, sheet, '商单导入');
+    const buffer = XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', 'attachment; filename="kol-order-import-template.xlsx"');
+    res.setHeader('Content-Length', String(buffer.length));
+    res.end(buffer);
+  }));
+
+  admin.post('/orders/import/preview', write, importUpload.single('file'), asyncHandler(async (req, res) => {
+    const file = (req as unknown as { file?: { buffer: Buffer } }).file;
+    if (!file?.buffer?.length) throw new AppError(BIZ_CODES.INVALID_PARAM, '请上传 Excel 文件');
+    const parsed = await parseImportWorkbook(file.buffer);
+    sendOk(res, parsed);
+  }));
+
+  admin.post('/orders/import/commit', write, validateBody(kolOrderImportCommitSchema), asyncHandler(async (req, res) => {
+    const body = req.body as KolOrderImportCommitPayload;
+    const identity = getIdentity();
+    if (!identity) throw new AppError(BIZ_CODES.UNAUTHORIZED);
+
+    const failed: Array<{ row: number; message: string }> = [];
+    let created = 0;
+
+    // 达人/品牌必须存在且（达人）处于合作中：导入是批量动作，宁可整行拒掉也不要造出孤儿单
+    const kolIds = [...new Set(body.rows.map((r) => r.kolId))];
+    const brandIds = [...new Set(body.rows.map((r) => r.brandId))];
+    const [kolRows] = await pool.query<RowDataPacket[]>(
+      `SELECT id, nickname, status, default_commission_bps FROM kol_profiles
+        WHERE id IN (?) AND deleted_at IS NULL`, [kolIds],
+    );
+    const [brandRows] = await pool.query<RowDataPacket[]>(
+      `SELECT id, name FROM kol_brands WHERE id IN (?) AND deleted_at IS NULL`, [brandIds],
+    );
+    const kolOf = new Map(kolRows.map((k) => [String(k.id), k]));
+    const brandOf = new Map(brandRows.map((b) => [String(b.id), b]));
+
+    // 单号在事务外先算基准，事务内顺序递增；撞号由 uk_kol_order_no 兜底
+    let seq = await nextOrderSeq();
+
+    for (const row of body.rows) {
+      const kol = kolOf.get(String(row.kolId));
+      const brand = brandOf.get(String(row.brandId));
+      if (!kol) { failed.push({ row: row.row, message: '达人不存在或已删除' }); continue; }
+      if (kol.status !== 'ACTIVE') { failed.push({ row: row.row, message: `达人「${String(kol.nickname)}」已暂停合作` }); continue; }
+      if (!brand) { failed.push({ row: row.row, message: '品牌不存在或已删除' }); continue; }
+
+      const bps = row.commissionBps
+        ?? (kol.default_commission_bps == null ? null : Number(kol.default_commission_bps));
+      if (bps == null) { failed.push({ row: row.row, message: '未填分成比例，且该达人档案没有默认比例' }); continue; }
+
+      const amount = amountColumnsOf(row.grossCent, bps);
+      const orderNo = kolOrderNo(localYear(), seq);
+      seq += 1;
+      try {
+        await pool.execute<ResultSetHeader>(
+          `INSERT INTO kol_orders (order_no, kol_id, brand_id, kol_nickname_snapshot, brand_name_snapshot,
+             title, type, status, platforms, deliverable, gross_amount_cent, commission_bps,
+             commission_amount_cent, net_amount_cent, accept_date, submit_date, product_name,
+             product_value_cent, note, created_at, updated_at)
+           VALUES (?,?,?,?,?,?,?,'IN_PROGRESS',?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          [
+            orderNo, row.kolId, row.brandId, String(kol.nickname), String(brand.name),
+            row.title, row.type, JSON.stringify(row.platforms), row.deliverable ?? null,
+            amount.gross, amount.bps, amount.commission, amount.net,
+            row.acceptDate ?? null, row.submitDate ?? null, row.productName ?? null,
+            row.productValueCent ?? null, row.note ?? null, toSqlDateTime(), toSqlDateTime(),
+          ],
+        );
+        created += 1;
+      } catch (err) {
+        failed.push({ row: row.row, message: err instanceof Error ? err.message : '写入失败' });
+      }
+    }
+
+    await auditOf(res)?.({
+      action: 'KOL_ORDER_IMPORT', targetType: 'kol_order', targetId: 'import',
+      after: { created, failed: failed.length }, actorId: identity.userId,
+    });
+    sendOk(res, { created, failed });
+  }));
+
+  /** 发布链接明细：详情与保存链接后都要用 */
+  async function linksOf(orderId: string): Promise<KolPublishLinkDto[]> {
+    const [rows] = await pool.execute<KolPublishLinkRow[]>(
+      'SELECT * FROM kol_publish_links WHERE order_id = ? ORDER BY id ASC', [orderId],
+    );
+    return rows.map(kolPublishLinkDtoOf);
+  }
+
   admin.get('/orders/:id', read, asyncHandler(async (req, res) => {
     const [rows] = await pool.execute<KolOrderRow[]>(
       `${ORDER_SELECT} FROM kol_orders o WHERE o.id = ? LIMIT 1`, [req.params.id],
     );
     if (!rows[0]) throw new AppError(BIZ_CODES.RESOURCE_NOT_FOUND);
-    sendOk(res, kolOrderDtoOf(rows[0]));
+    const dto = kolOrderDtoOf(rows[0]);
+    dto.publishLinks = await linksOf(req.params.id);
+    sendOk(res, dto);
+  }));
+
+  /**
+   * 发布链接整组替换。
+   * 不限制商单状态：链接是「事后存档」，取消的单也可能需要留下当时的投放记录。
+   * 但**不允许**在已进结算批次后借机改金额——本接口只碰 kol_publish_links。
+   */
+  admin.put('/orders/:id/links', write, validateBody(kolOrderLinksSchema), asyncHandler(async (req, res) => {
+    const body = req.body as KolOrderLinksPayload;
+    const identity = getIdentity();
+    if (!identity) throw new AppError(BIZ_CODES.UNAUTHORIZED);
+    const [rows] = await pool.execute<KolOrderRow[]>(
+      `${ORDER_SELECT} FROM kol_orders o WHERE o.id = ? LIMIT 1`, [req.params.id],
+    );
+    if (!rows[0]) throw new AppError(BIZ_CODES.RESOURCE_NOT_FOUND);
+    const before = await linksOf(req.params.id);
+
+    await withTransaction(async (conn) => {
+      await conn.execute('DELETE FROM kol_publish_links WHERE order_id = ?', [req.params.id]);
+      for (const link of body.links) {
+        await conn.execute(
+          `INSERT INTO kol_publish_links (order_id, platform, url, note, created_at) VALUES (?,?,?,?,?)`,
+          [req.params.id, link.platform, link.url, link.note ?? null, toSqlDateTime()],
+        );
+      }
+    });
+
+    await auditOf(res)?.({
+      action: 'KOL_ORDER_LINKS', targetType: 'kol_order', targetId: req.params.id,
+      before: { count: before.length }, after: { count: body.links.length }, actorId: identity.userId,
+    });
+    // 必须重新查一次：上面那份 rows[0] 是在写库之前取的，它的 publish_link_count 还是旧值，
+    // 直接拿来组 DTO 就会出现「publishLinks 有 2 条、publishLinkCount 还是 0」的自相矛盾
+    const [fresh] = await pool.execute<KolOrderRow[]>(
+      `${ORDER_SELECT} FROM kol_orders o WHERE o.id = ? LIMIT 1`, [req.params.id],
+    );
+    if (!fresh[0]) throw new AppError(BIZ_CODES.RESOURCE_NOT_FOUND);
+    const dto = kolOrderDtoOf(fresh[0]);
+    dto.publishLinks = await linksOf(req.params.id);
+    sendOk(res, dto);
   }));
 
   admin.post('/orders', write, validateBody(kolOrderCreateSchema), asyncHandler(async (req, res) => {
@@ -905,6 +1402,165 @@ export function mountKol(app: Express): void {
       after: { status: b.status, ...(b.reason ? { reason: b.reason } : {}) },
     });
     sendOk(res, { id: req.params.id, status: b.status });
+  }));
+
+  /**
+   * 转账凭证：整组替换，最多 6 张。
+   * 只在「已确认」和「已打款」阶段可传——草稿阶段的金额还没定，传凭证没有意义；
+   * 作废后也不允许再传，但**已存的凭证不清空**：它记录的是当时确实转过账，
+   * 批次作废只说明这笔在账上不算数，凭证本身仍需留档备查。
+   */
+  admin.put('/settlements/:id/vouchers', settle, validateBody(kolSettlementVouchersSchema), asyncHandler(async (req, res) => {
+    const b = req.body as KolSettlementVouchersPayload;
+    const [rows] = await pool.execute<KolSettlementRow[]>(
+      'SELECT * FROM kol_settlements WHERE id = ? LIMIT 1', [req.params.id],
+    );
+    const current = rows[0];
+    if (!current) throw new AppError(BIZ_CODES.RESOURCE_NOT_FOUND);
+    if (current.status !== 'CONFIRMED' && current.status !== 'PAID') {
+      throw new AppError(BIZ_CODES.ILLEGAL_TRANSITION, '只有「已确认」「已打款」的批次可以上传凭证');
+    }
+    const before = asJsonArray(current.voucher_urls).length;
+
+    await pool.execute(
+      'UPDATE kol_settlements SET voucher_urls = ?, updated_at = ? WHERE id = ?',
+      [JSON.stringify(b.voucherUrls), toSqlDateTime(), req.params.id],
+    );
+    await auditOf(res)?.({
+      action: 'KOL_SETTLEMENT_VOUCHER',
+      targetType: 'kol_settlement',
+      targetId: req.params.id,
+      before: { count: before },
+      after: { count: b.voucherUrls.length },
+    });
+    const [fresh] = await pool.execute<KolSettlementRow[]>(
+      `SELECT s.*, u.nickname AS paid_by_name FROM kol_settlements s
+         LEFT JOIN users u ON u.id = s.paid_by WHERE s.id = ? LIMIT 1`,
+      [req.params.id],
+    );
+    sendOk(res, kolSettlementDtoOf(fresh[0]!));
+  }));
+
+  /* ==================================================================
+   * CSV 导出
+   *
+   * 与 /admin/exports 同一套路：返回 data URL 让前端触发保存，不落静态文件。
+   * 但这里**自己加 BOM**：Excel 打开不带 BOM 的 UTF-8 CSV 会按本地代码页解码，
+   * 中文全是乱码——会员导出那边没有 BOM，是这个新接口刻意补上的差别。
+   * ================================================================== */
+  admin.post('/exports', read, validateBody(kolExportSchema), asyncHandler(async (req, res) => {
+    const identity = getIdentity();
+    if (!identity) throw new AppError(BIZ_CODES.UNAUTHORIZED);
+    const b = req.body as KolExportPayload;
+
+    let csv = '';
+    let rows = 0;
+
+    if (b.target === 'kol_orders') {
+      const conds = ['1 = 1'];
+      const params: Array<string | number> = [];
+      if (b.status) { conds.push('o.status = ?'); params.push(b.status); }
+      if (b.type) { conds.push('o.type = ?'); params.push(b.type); }
+      if (b.kolId) { conds.push('o.kol_id = ?'); params.push(b.kolId); }
+      if (b.dateFrom) { conds.push('o.accept_date >= ?'); params.push(b.dateFrom); }
+      if (b.dateTo) { conds.push('o.accept_date <= ?'); params.push(b.dateTo); }
+      if (b.keyword) {
+        const like = likeOf(b.keyword);
+        conds.push(`(o.order_no LIKE ? OR o.title LIKE ? OR o.kol_nickname_snapshot LIKE ? OR o.brand_name_snapshot LIKE ?)`);
+        params.push(like, like, like, like);
+      }
+      const [list] = await pool.execute<RowDataPacket[]>(
+        `SELECT o.order_no, o.kol_nickname_snapshot, o.brand_name_snapshot, o.title, o.type, o.status,
+                o.platforms, o.gross_amount_cent, o.commission_bps, o.commission_amount_cent,
+                o.net_amount_cent, o.accept_date, o.submit_date, o.product_name, o.product_value_cent,
+                o.note, o.created_at
+           FROM kol_orders o WHERE ${conds.join(' AND ')}
+          ORDER BY o.id DESC LIMIT ${EXPORT_MAX_ROWS}`,
+        params,
+      );
+      const cols = [
+        '单号', '达人', '品牌', '内容', '类型', '状态', '投放平台', '品牌付(元)', '抽成比例(%)',
+        '公司抽成(元)', '应付达人(元)', '接单日', '交稿日', '产品名称', '产品价值(元)', '备注', '创建时间',
+      ];
+      const lines = [cols.join(',')];
+      for (const r of list) {
+        lines.push([
+          r.order_no,
+          r.kol_nickname_snapshot,
+          r.brand_name_snapshot,
+          r.title,
+          kolOrderTypeLabel(String(r.type)),
+          labelOf(String(r.status)),
+          asJsonArray(r.platforms).map(String).join(' / '),
+          yuanOf(r.gross_amount_cent),
+          rawBpsText(Number(r.commission_bps ?? 0)),
+          yuanOf(r.commission_amount_cent),
+          yuanOf(r.net_amount_cent),
+          r.accept_date ?? '',
+          r.submit_date ?? '',
+          r.product_name ?? '',
+          r.product_value_cent == null ? '' : yuanOf(r.product_value_cent),
+          r.note ?? '',
+          fromSqlDateTime(r.created_at as string).toLocaleString('zh-CN', { hour12: false }),
+        ].map(csvCell).join(','));
+      }
+      csv = lines.join('\n');
+      rows = list.length;
+    } else {
+      const conds = ['1 = 1'];
+      const params: Array<string | number> = [];
+      if (b.status) { conds.push('s.status = ?'); params.push(b.status); }
+      if (b.kolId) { conds.push('s.kol_id = ?'); params.push(b.kolId); }
+      if (b.dateFrom) { conds.push('s.period_start >= ?'); params.push(b.dateFrom); }
+      if (b.dateTo) { conds.push('s.period_end <= ?'); params.push(b.dateTo); }
+      if (b.keyword) {
+        const like = likeOf(b.keyword);
+        conds.push(`(s.settle_no LIKE ? OR s.kol_nickname_snapshot LIKE ?)`);
+        params.push(like, like);
+      }
+      const [list] = await pool.execute<RowDataPacket[]>(
+        `SELECT s.settle_no, s.kol_nickname_snapshot, s.period_start, s.period_end, s.order_count,
+                s.gross_amount_cent, s.commission_amount_cent, s.net_amount_cent, s.status,
+                s.paid_at, s.paid_method, s.paid_ref, u.nickname AS paid_by_name, s.remark, s.created_at
+           FROM kol_settlements s LEFT JOIN users u ON u.id = s.paid_by
+          WHERE ${conds.join(' AND ')}
+          ORDER BY s.id DESC LIMIT ${EXPORT_MAX_ROWS}`,
+        params,
+      );
+      const cols = [
+        '批次号', '达人', '期间开始', '期间结束', '单数', '品牌付(元)', '公司抽成(元)', '应付达人(元)',
+        '状态', '打款时间', '打款方式', '流水号', '操作人', '备注', '创建时间',
+      ];
+      const lines = [cols.join(',')];
+      for (const r of list) {
+        lines.push([
+          r.settle_no,
+          r.kol_nickname_snapshot,
+          r.period_start ?? '',
+          r.period_end ?? '',
+          r.order_count,
+          yuanOf(r.gross_amount_cent),
+          yuanOf(r.commission_amount_cent),
+          yuanOf(r.net_amount_cent),
+          kolSettlementStatusLabel(String(r.status)),
+          r.paid_at ? fromSqlDateTime(r.paid_at as string).toLocaleString('zh-CN', { hour12: false }) : '',
+          r.paid_method ?? '',
+          r.paid_ref ?? '',
+          r.paid_by_name ?? '',
+          r.remark ?? '',
+          fromSqlDateTime(r.created_at as string).toLocaleString('zh-CN', { hour12: false }),
+        ].map(csvCell).join(','));
+      }
+      csv = lines.join('\n');
+      rows = list.length;
+    }
+
+    const url = `data:text/csv;charset=utf-8;base64,${Buffer.from(`\uFEFF${csv}`, 'utf8').toString('base64')}`;
+    await auditOf(res)?.({
+      action: 'DATA_EXPORT', targetType: 'kol_export', targetId: b.target,
+      after: { rows, target: b.target }, actorId: identity.userId,
+    });
+    sendOk(res, { url, rows, traceId: getTraceId() });
   }));
 
   app.use(`${API_BASE_PATH}/admin/kol`, admin);

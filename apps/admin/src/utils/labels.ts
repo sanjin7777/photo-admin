@@ -94,6 +94,8 @@ export const AUDIT_ACTION: Record<string, string> = {
   KOL_PROFILE_UPSERT: '维护达人档案', KOL_PROFILE_DELETE: '删除达人档案',
   KOL_ORDER_UPSERT: '新建或修改商单', KOL_ORDER_STATUS_CHANGE: '商单状态变更',
   KOL_SETTLEMENT_CREATE: '生成结算批次', KOL_SETTLEMENT_STATUS_CHANGE: '结算状态变更',
+  KOL_ORDER_LINKS: '维护发布链接', KOL_ORDER_IMPORT: '批量导入商单',
+  KOL_SETTLEMENT_VOUCHER: '上传结算凭证',
 };
 
 /** 审计对象类型也常以英文出现在表格里，统一翻译 */

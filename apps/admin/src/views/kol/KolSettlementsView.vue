@@ -5,11 +5,14 @@ import type {
   KolProfileDto,
   KolSettlementDetailDto,
   KolSettlementDto,
+  KolSettlementStatus,
 } from '@photo/shared';
 import { api } from '../../api';
 import { useSessionStore } from '../../stores/session';
 import { useUiStore } from '../../stores/ui';
 import ResponsiveTable, { type TableColumn } from '../../components/ResponsiveTable.vue';
+import ImageUploader from '../../components/ImageUploader.vue';
+import ImageThumb from '../../components/ImageThumb.vue';
 import { bpsText, money } from '../../utils/money';
 import { KOL_SETTLEMENT_STATUS, kolBadge } from '../../utils/kolLabels';
 
@@ -211,6 +214,7 @@ async function openDetail(s: KolSettlementDto): Promise<void> {
   detail.value = null;
   try {
     detail.value = await api.admin.kol.settlements.detail(s.id);
+    syncVouchers(detail.value);
   } catch {
     detailOpen.value = false;
   } finally {
@@ -256,6 +260,56 @@ async function act(target: 'CONFIRMED' | 'PAID' | 'VOID'): Promise<void> {
   }
 }
 
+/* ---------------- 转账凭证 ---------------- */
+const voucherSaving = ref(false);
+const voucherList = ref<string[]>([]);
+
+/** 凭证只在「已确认 / 已打款」阶段能传；打开详情时把已有凭证灌进上传组件 */
+function syncVouchers(s: KolSettlementDetailDto | null): void {
+  voucherList.value = [...(s?.voucherUrls ?? [])];
+}
+
+async function saveVouchers(): Promise<void> {
+  const s = detail.value;
+  if (!s) return;
+  voucherSaving.value = true;
+  try {
+    detail.value = await api.admin.kol.settlements.saveVouchers(s.id, {
+      voucherUrls: voucherList.value.filter(Boolean).slice(0, 6),
+    });
+    syncVouchers(detail.value);
+    ui.notify('已保存转账凭证', 'success');
+    await load();
+  } catch {
+    // 已提示
+  } finally {
+    voucherSaving.value = false;
+  }
+}
+
+/* ---------------- 导出 ---------------- */
+const exporting = ref(false);
+
+async function exportCsv(): Promise<void> {
+  exporting.value = true;
+  try {
+    const res = await api.admin.kol.exportCsv({
+      target: 'kol_settlements',
+      keyword: keyword.value || undefined,
+      status: (status.value || undefined) as KolSettlementStatus | undefined,
+    });
+    const a = document.createElement('a');
+    a.href = res.url;
+    a.download = `KOL结算_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    ui.notify(`已导出 ${res.rows} 个批次`, 'success');
+  } catch {
+    // 已提示
+  } finally {
+    exporting.value = false;
+  }
+}
+
 onMounted(async () => {
   await load();
   await loadKols();
@@ -268,6 +322,7 @@ onMounted(async () => {
       <h1 class="text-lg font-semibold text-slate-900">结算管理</h1>
       <p class="text-xs text-slate-500">按「达人 + 期间」成批结算；批次生成后金额固化，作废后商单回到可结算</p>
       <div class="ml-auto flex flex-wrap items-center gap-2">
+        <el-button :loading="exporting" @click="exportCsv">导出 CSV</el-button>
         <el-button v-if="canSettle" type="primary" @click="openCreate">+ 生成结算批次</el-button>
         <span v-else class="text-xs text-slate-400">结算由管理员操作</span>
       </div>
@@ -429,6 +484,29 @@ onMounted(async () => {
             <p v-else class="text-xs text-slate-500">该批次已作废，相关商单已回到可结算状态。</p>
           </div>
           <p v-else class="text-xs text-slate-500">确认与打款需要管理员权限。</p>
+
+          <!-- 转账凭证：作废后仍展示，因为它记录的是「当时确实转过这笔账」 -->
+          <div class="border-t border-slate-100 pt-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <p class="text-sm font-medium text-slate-800">转账凭证</p>
+              <p class="text-xs text-slate-400">
+                银行回单、转账截图等，最多 6 张。只在「已确认」「已打款」阶段可以上传；作废后保留备查，不清空。
+              </p>
+            </div>
+            <div v-if="canSettle && (detail.status === 'CONFIRMED' || detail.status === 'PAID')" class="mt-2 space-y-2">
+              <ImageUploader v-model="voucherList" :max="6" cover-hint="" />
+              <div class="flex items-center gap-2">
+                <el-button size="small" type="primary" :loading="voucherSaving" @click="saveVouchers">保存凭证</el-button>
+                <span class="text-xs text-slate-400">保存后立即生效，用于日后对账与争议举证。</span>
+              </div>
+            </div>
+            <div v-else-if="(detail.voucherUrls ?? []).length" class="mt-2 flex flex-wrap gap-2">
+              <ImageThumb v-for="(u, i) in detail.voucherUrls" :key="u + i" :urls="detail.voucherUrls ?? []" :index="i" size-class="h-20 w-20" />
+            </div>
+            <p v-else class="mt-2 text-xs text-slate-400">
+              {{ canSettle ? '还没有凭证。批次确认后可以上传。' : '还没有凭证。' }}
+            </p>
+          </div>
         </template>
       </div>
     </el-dialog>

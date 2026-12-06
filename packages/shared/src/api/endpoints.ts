@@ -151,9 +151,19 @@ export const ENDPOINTS = {
       order: (id: string) => `/admin/kol/orders/${id}`,
       /** 状态流转按「动作」提交，目标状态由服务端按迁移表算 */
       orderAction: (id: string) => `/admin/kol/orders/${id}/action`,
+      /** 发布链接整组替换：前端维护一个动态列表，逐条增删要处理「新增还没 id」这类分支 */
+      orderLinks: (id: string) => `/admin/kol/orders/${id}/links`,
+      /** Excel 批量导入商单：模板下载 / 预检 / 提交（与会员导入同一套路） */
+      orderImportTemplate: '/admin/kol/orders/import/template',
+      orderImportPreview: '/admin/kol/orders/import/preview',
+      orderImportCommit: '/admin/kol/orders/import/commit',
       settlements: '/admin/kol/settlements',
       settlement: (id: string) => `/admin/kol/settlements/${id}`,
       settlementAction: (id: string) => `/admin/kol/settlements/${id}/action`,
+      /** 转账凭证整组替换，最多 6 张 */
+      settlementVouchers: (id: string) => `/admin/kol/settlements/${id}/vouchers`,
+      /** CSV 导出：返回 data URL，前端触发保存（不落静态文件） */
+      exports: '/admin/kol/exports',
     },
   },
 } as const;

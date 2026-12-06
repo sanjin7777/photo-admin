@@ -200,6 +200,12 @@ export const AUDIT_ACTIONS = [
   /** KOL 商务：生成结算批次 / 结算状态流转（确认、打款、作废） */
   'KOL_SETTLEMENT_CREATE',
   'KOL_SETTLEMENT_STATUS_CHANGE',
+  /** 维护商单的发布链接（整组替换，记录条数变化） */
+  'KOL_ORDER_LINKS',
+  /** Excel 批量导入商单 */
+  'KOL_ORDER_IMPORT',
+  /** 上传/删除结算批次的转账凭证 */
+  'KOL_SETTLEMENT_VOUCHER',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
@@ -280,6 +286,16 @@ export type KolProfileStatus = (typeof KOL_PROFILE_STATUSES)[number];
 
 /** 分成比例的存储口径：万分比整数（0..10000），避免浮点落库产生 0.30000000000000004 */
 export const KOL_COMMISSION_BPS_MAX = 10_000;
+
+/**
+ * 投放平台代码。
+ *
+ * 必须是封闭枚举而不是自由字符串：它同时用于「商单投放平台」与「发布链接的平台」，
+ * 两处要能对齐（按平台筛链接、按平台统计投放），自由字符串必然出现 小红书 / XHS /
+ * xiaohongshu 三种写法并存，之后再想统计就得写一堆别名兼容。
+ */
+export const KOL_PLATFORMS = ['XIAOHONGSHU', 'DOUYIN', 'BILIBILI', 'WEIBO', 'INSTAGRAM', 'OTHER'] as const;
+export type KolPlatform = (typeof KOL_PLATFORMS)[number];
 
 /* ---------------- 报名来源 ---------------- */
 /**

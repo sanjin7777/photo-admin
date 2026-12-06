@@ -6,6 +6,7 @@ import { useSessionStore } from '../../stores/session';
 import { useUiStore } from '../../stores/ui';
 import ResponsiveTable, { type TableColumn } from '../../components/ResponsiveTable.vue';
 import ImageThumb from '../../components/ImageThumb.vue';
+import ImageUploader from '../../components/ImageUploader.vue';
 import { bpsText, money } from '../../utils/money';
 import { SOCIAL_PLATFORM } from '../../utils/labels';
 import {
@@ -109,6 +110,24 @@ const form = reactive({
   taxNote: '',
   status: 'ACTIVE' as 'ACTIVE' | 'PAUSED',
   note: '',
+});
+
+/**
+ * ImageUploader 收的是 string[]，档案只存一张头像，用 computed 包一层做单值映射。
+ * 不直接在模板里写数组字面量：那样每次渲染都是新数组，上传组件内部 watch 会反复触发。
+ */
+const avatarList = computed<string[]>({
+  get: () => (form.avatarUrl ? [form.avatarUrl] : []),
+  set: (v) => { form.avatarUrl = v[0] ?? ''; },
+});
+
+/** 把 30 换算成「公司留 30%，达人拿 70%」这种一眼能懂的话，避免把比例填反 */
+const commissionPreview = computed(() => {
+  const p = form.commissionPercent;
+  if (p === null || Number.isNaN(p)) return '未设定：建单时必须手填比例';
+  if (p === 0) return '不抽成：品牌付多少，达人拿多少';
+  const kolShare = Math.round((100 - p) * 100) / 100;
+  return `公司留 ${p}%，达人拿 ${kolShare}%`;
 });
 
 const modelOptions = ref<KolModelOptionDto[]>([]);
@@ -304,18 +323,19 @@ onMounted(load);
     </div>
 
     <el-dialog v-model="dialogOpen" :title="editingId ? '编辑达人档案' : '新建达人档案'"
-      width="min(640px, 94vw)" top="5vh">
-      <div class="max-h-[68vh] space-y-3 overflow-y-auto pr-1">
-        <div v-if="!editingId" class="rounded-lg bg-slate-50 p-2">
-          <p class="mb-1 text-xs text-slate-500">从模特库带入（可选）：只复制昵称、社交账号、头像，之后各自维护</p>
-          <el-select v-model="form.modelId" placeholder="选择模特" clearable filterable style="width: 100%"
+      width="min(760px, 96vw)" top="4vh">
+      <div class="max-h-[72vh] overflow-y-auto pr-1">
+        <div v-if="!editingId" class="mb-4 rounded-lg bg-slate-50 px-3 py-2">
+          <p class="mb-1.5 text-xs text-slate-500">从模特库带入（可选）：只复制昵称、社交账号、头像，之后各自维护</p>
+          <el-select v-model="form.modelId" placeholder="选择模特" clearable filterable class="w-full"
             @change="applyModelOption">
             <el-option v-for="m in modelOptions" :key="m.modelId" :value="m.modelId"
               :label="`${m.nickname}${m.importedKolId ? '（已建档）' : ''}`" :disabled="Boolean(m.importedKolId)" />
           </el-select>
         </div>
 
-        <div class="grid grid-cols-2 gap-3">
+        <p class="mb-2 border-l-2 border-blue-500 pl-2 text-xs font-medium text-slate-600">基本信息</p>
+        <div class="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
           <label class="block">
             <span class="mb-1 block text-xs text-slate-500">昵称 *</span>
             <el-input v-model="form.nickname" placeholder="对外展示的达人名" />
@@ -331,39 +351,39 @@ onMounted(load);
           <label class="block">
             <span class="mb-1 block text-xs text-slate-500">默认分成比例（%）</span>
             <el-input-number v-model="form.commissionPercent" :min="0" :max="100" :precision="2"
-              :step="1" controls-position="right" style="width: 100%" />
-            <span class="mt-0.5 block text-xs text-slate-400">
-              留空表示未设定，建单时必须手填；填 0 表示不抽成
-            </span>
+              :step="1" controls-position="right" class="w-full" placeholder="留空表示未设定" />
+            <span class="mt-1 block text-xs text-slate-400">{{ commissionPreview }}</span>
           </label>
         </div>
 
-        <div>
-          <div class="mb-1 flex items-center justify-between">
-            <span class="text-xs text-slate-500">社交账号</span>
-            <el-button size="small" text type="primary" @click="addSocial">+ 添加</el-button>
-          </div>
-          <div v-for="(s, i) in form.socials" :key="i" class="mb-2 flex items-center gap-2">
-            <el-select v-model="s.platform" style="width: 120px">
-              <el-option v-for="(label, key) in SOCIAL_PLATFORM" :key="key" :label="label" :value="key" />
-            </el-select>
-            <el-input v-model="s.account" placeholder="账号" />
-            <el-input v-model="s.url" placeholder="主页链接（可选）" />
-            <el-button size="small" text type="danger" @click="removeSocial(i)">删</el-button>
-          </div>
+        <div class="mt-3">
+          <span class="mb-1 block text-xs text-slate-500">头像</span>
+          <ImageUploader v-model="avatarList" :max="1" cover-hint="" />
         </div>
 
-        <div class="grid grid-cols-2 gap-3">
+        <p class="mt-4 mb-2 border-l-2 border-blue-500 pl-2 text-xs font-medium text-slate-600">社交账号</p>
+        <div v-for="(s, i) in form.socials" :key="i" class="mb-2 flex flex-wrap items-center gap-2">
+          <el-select v-model="s.platform" class="w-[128px] shrink-0">
+            <el-option v-for="(label, key) in SOCIAL_PLATFORM" :key="key" :label="label" :value="key" />
+          </el-select>
+          <el-input v-model="s.account" placeholder="账号" class="min-w-[120px] flex-1" />
+          <el-input v-model="s.url" placeholder="主页链接（可选）" class="min-w-[160px] flex-[1.5]" />
+          <el-button size="small" text type="danger" class="shrink-0" @click="removeSocial(i)">删除</el-button>
+        </div>
+        <el-button size="small" text type="primary" class="!px-0" @click="addSocial">+ 添加社交账号</el-button>
+
+        <p class="mt-4 mb-2 border-l-2 border-blue-500 pl-2 text-xs font-medium text-slate-600">结算与合作状态</p>
+        <div class="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
           <label class="block">
             <span class="mb-1 block text-xs text-slate-500">结算主体</span>
-            <el-select v-model="form.settleMode" style="width: 100%">
+            <el-select v-model="form.settleMode" class="w-full">
               <el-option label="个人" value="PERSONAL" />
               <el-option label="公司" value="COMPANY" />
             </el-select>
           </label>
           <label class="block">
             <span class="mb-1 block text-xs text-slate-500">合作状态</span>
-            <el-select v-model="form.status" style="width: 100%">
+            <el-select v-model="form.status" class="w-full">
               <el-option label="合作中" value="ACTIVE" />
               <el-option label="已暂停" value="PAUSED" />
             </el-select>
@@ -371,24 +391,27 @@ onMounted(load);
         </div>
 
         <template v-if="canSensitive">
-          <label class="block">
-            <span class="mb-1 block text-xs text-slate-500">收款账户信息</span>
-            <el-input v-model="form.bankInfo" type="textarea" :rows="2"
-              placeholder="开户行 + 卡号后四位或对公账号（仅管理员可见）" />
-          </label>
-          <label class="block">
-            <span class="mb-1 block text-xs text-slate-500">税票备注</span>
-            <el-input v-model="form.taxNote" placeholder="例如：个人劳务 / 需提供 6% 增值税专票" />
-          </label>
+          <p class="mt-4 mb-2 border-l-2 border-amber-500 pl-2 text-xs font-medium text-slate-600">
+            收款与税票（仅管理员可见）
+          </p>
+          <div class="space-y-3">
+            <label class="block">
+              <span class="mb-1 block text-xs text-slate-500">收款账户信息</span>
+              <el-input v-model="form.bankInfo" type="textarea" :rows="2"
+                placeholder="开户行 + 卡号后四位或对公账号" />
+            </label>
+            <label class="block">
+              <span class="mb-1 block text-xs text-slate-500">税票备注</span>
+              <el-input v-model="form.taxNote" placeholder="例如：个人劳务 / 需提供 6% 增值税专票" />
+            </label>
+          </div>
         </template>
-        <p v-else class="rounded bg-slate-50 p-2 text-xs text-slate-500">
+        <p v-else class="mt-4 rounded bg-slate-50 px-3 py-2 text-xs text-slate-500">
           收款账户与税票备注仅管理员可查看与维护。
         </p>
 
-        <label class="block">
-          <span class="mb-1 block text-xs text-slate-500">备注</span>
-          <el-input v-model="form.note" type="textarea" :rows="2" placeholder="合作偏好、沟通习惯等" />
-        </label>
+        <p class="mt-4 mb-2 border-l-2 border-blue-500 pl-2 text-xs font-medium text-slate-600">备注</p>
+        <el-input v-model="form.note" type="textarea" :rows="2" placeholder="合作偏好、沟通习惯等" />
       </div>
       <template #footer>
         <div class="flex justify-end gap-2">

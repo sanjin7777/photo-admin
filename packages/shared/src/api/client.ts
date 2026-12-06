@@ -72,6 +72,8 @@ import type {
   KolBrandPage,
   KolModelOptionDto,
   KolOrderDto,
+  KolOrderImportPreviewDto,
+  KolOrderImportResultDto,
   KolOrderListQuery,
   KolOrderPage,
   KolOverviewDto,
@@ -100,12 +102,16 @@ import type {
   InviteCodeCreatePayload,
   InviteCodeListQueryInput,
   KolBrandPayload,
+  KolExportPayload,
   KolOrderActionPayload,
   KolOrderCreatePayload,
+  KolOrderImportCommitPayload,
+  KolOrderLinksPayload,
   KolOrderUpdatePayload,
   KolProfilePayload,
   KolSettlementActionPayload,
   KolSettlementCreatePayload,
+  KolSettlementVouchersPayload,
   LoginPayload,
   MembershipGrantPayload,
   MembershipRevokePayload,
@@ -403,6 +409,8 @@ export function createApiClient(http: HttpClient) {
         orders: {
           list: (query: KolOrderListQuery = {}) =>
             http.get<KolOrderPage>(ENDPOINTS.admin.kol.orders, { params: query }),
+          detail: (id: string) =>
+            http.get<KolOrderDto>(ENDPOINTS.admin.kol.order(id)),
           create: (payload: KolOrderCreatePayload) =>
             http.post<{ id: string; orderNo: string }>(ENDPOINTS.admin.kol.orders, payload),
           update: (id: string, payload: KolOrderUpdatePayload) =>
@@ -410,6 +418,24 @@ export function createApiClient(http: HttpClient) {
           /** 状态流转：DELIVER / COMPLETE / CANCEL，目标状态由服务端按迁移表算 */
           act: (id: string, payload: KolOrderActionPayload) =>
             http.post<KolOrderDto>(ENDPOINTS.admin.kol.orderAction(id), payload),
+          /** 发布链接整组替换，返回最新商单详情 */
+          saveLinks: (id: string, payload: KolOrderLinksPayload) =>
+            http.put<KolOrderDto>(ENDPOINTS.admin.kol.orderLinks(id), payload),
+          importOps: {
+            preview: (file: File) => {
+              const form = new FormData();
+              form.append('file', file);
+              return http.post<KolOrderImportPreviewDto>(ENDPOINTS.admin.kol.orderImportPreview, form);
+            },
+            commit: (payload: KolOrderImportCommitPayload) =>
+              http.post<KolOrderImportResultDto>(ENDPOINTS.admin.kol.orderImportCommit, payload),
+            /**
+             * 模板下载是 GET，必须带 API_BASE_PATH：
+             * ENDPOINTS 里的路径不含 /api/v1 前缀（那是 axios 的 baseURL 拼的），
+             * 直接当链接用会打开不存在的 SPA 路由，表现为「点下载后页面空白」。
+             */
+            templateUrl: `${API_BASE_PATH}${ENDPOINTS.admin.kol.orderImportTemplate}`,
+          },
         },
         settlements: {
           list: (query: KolSettlementListQuery = {}) =>
@@ -422,7 +448,13 @@ export function createApiClient(http: HttpClient) {
           /** 确认 / 打款 / 作废 */
           act: (id: string, payload: KolSettlementActionPayload) =>
             http.post<KolSettlementDetailDto>(ENDPOINTS.admin.kol.settlementAction(id), payload),
+          /** 转账凭证整组替换（最多 6 张），返回最新批次详情 */
+          saveVouchers: (id: string, payload: KolSettlementVouchersPayload) =>
+            http.put<KolSettlementDetailDto>(ENDPOINTS.admin.kol.settlementVouchers(id), payload),
         },
+        /** CSV 导出：服务端返回 data URL，前端 a[download] 触发保存 */
+        exportCsv: (payload: KolExportPayload) =>
+          http.post<{ url: string; rows: number; traceId: string }>(ENDPOINTS.admin.kol.exports, payload),
       },
 
       /**

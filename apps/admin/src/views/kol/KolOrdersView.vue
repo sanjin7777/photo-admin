@@ -3,8 +3,13 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import type {
   KolBrandDto,
   KolOrderDto,
+  KolOrderImportPreviewDto,
+  KolOrderType,
+  KolPlatform,
   KolProfileDto,
+  KolOrderStatus,
 } from '@photo/shared';
+import { parseYuanToCent } from '@photo/shared';
 import { api } from '../../api';
 import { useUiStore } from '../../stores/ui';
 import ResponsiveTable, { type TableColumn } from '../../components/ResponsiveTable.vue';
@@ -127,7 +132,7 @@ const form = reactive({
   brandId: '',
   title: '',
   type: 'PAID' as 'PAID' | 'PAID_PRODUCT' | 'EXCHANGE' | 'DIRECT' | 'ECARD',
-  platforms: [] as string[],
+  platforms: [] as KolPlatform[],
   deliverable: '',
   /** 界面按元填，保存转分 */
   grossYuan: null as number | null,
@@ -277,6 +282,223 @@ async function act(o: KolOrderDto, action: 'DELIVER' | 'COMPLETE' | 'CANCEL'): P
   }
 }
 
+/* ---------------- 发布链接 ---------------- */
+interface LinkRow { platform: KolPlatform; url: string; note: string }
+
+const linkOpen = ref(false);
+const linkLoading = ref(false);
+const linkSaving = ref(false);
+const linkOrder = ref<KolOrderDto | null>(null);
+const linkRows = ref<LinkRow[]>([]);
+
+const blankLink = (): LinkRow => ({ platform: 'XIAOHONGSHU', url: '', note: '' });
+
+async function openLinks(o: KolOrderDto): Promise<void> {
+  linkOrder.value = o;
+  linkRows.value = [blankLink()];
+  linkOpen.value = true;
+  linkLoading.value = true;
+  try {
+    // 列表接口不返回 publishLinks（每行再查一次链接表会让分页变慢），进详情才拉
+    const detail = await api.admin.kol.orders.detail(o.id);
+    const exists = (detail.publishLinks ?? []).map((l) => ({ platform: l.platform, url: l.url, note: l.note ?? '' }));
+    linkRows.value = exists.length ? exists : [blankLink()];
+  } catch {
+    linkOpen.value = false;
+  } finally {
+    linkLoading.value = false;
+  }
+}
+
+function addLink(): void {
+  if (linkRows.value.length >= 20) {
+    ui.notify('一单最多 20 条链接', 'error');
+    return;
+  }
+  linkRows.value.push(blankLink());
+}
+
+function removeLink(index: number): void {
+  linkRows.value.splice(index, 1);
+}
+
+async function saveLinks(): Promise<void> {
+  const order = linkOrder.value;
+  if (!order) return;
+  // 空行直接丢弃：运营常常点「+ 加一条」之后发现这个平台不用发，
+  // 留个空行提交会被后端 schema 拒掉，体验很差。
+  const rows = linkRows.value.filter((r) => r.url.trim() !== '');
+  const bad = rows.find((r) => !/^https?:\/\//i.test(r.url.trim()));
+  if (bad) {
+    ui.notify('链接必须以 http:// 或 https:// 开头', 'error');
+    return;
+  }
+  linkSaving.value = true;
+  try {
+    await api.admin.kol.orders.saveLinks(order.id, {
+      links: rows.map((r) => ({ platform: r.platform, url: r.url.trim(), note: r.note.trim() || null })),
+    });
+    ui.notify('已保存发布链接', 'success');
+    linkOpen.value = false;
+    await load();
+  } catch {
+    // 已提示
+  } finally {
+    linkSaving.value = false;
+  }
+}
+
+/* ---------------- 批量导入 ---------------- */
+const importOpen = ref(false);
+const importFile = ref<File | null>(null);
+const importPreview = ref<KolOrderImportPreviewDto | null>(null);
+const importing = ref(false);
+const committing = ref(false);
+
+function openImport(): void {
+  importFile.value = null;
+  importPreview.value = null;
+  importOpen.value = true;
+}
+
+function onFileChange(file: File | null): void {
+  importFile.value = file;
+  importPreview.value = null;
+}
+
+const fileInput = ref<HTMLInputElement | null>(null);
+
+function pickFile(): void {
+  fileInput.value?.click();
+}
+
+function onFilePicked(event: Event): void {
+  const input = event.target as HTMLInputElement;
+  onFileChange(input.files?.[0] ?? null);
+  // 清空 value：否则再次选中同一个文件不会触发 change（用户在 Excel 里改完重传就会踩到）
+  input.value = '';
+}
+
+/**
+ * 下载模板。
+ *
+ * 不用 `<a href>` 直连：浏览器会自己发一个不带 Cookie 的导航请求，
+ * 401 时把整个 SPA 顶掉变成空白页。用 fetch 走同一套 Cookie，失败只提示。
+ * 文件名沿用服务端 Content-Disposition。
+ */
+async function downloadTemplate(): Promise<void> {
+  try {
+    const res = await fetch(api.admin.kol.orders.importOps.templateUrl, { credentials: 'include' });
+    if (!res.ok) {
+      ui.notify(res.status === 403 ? '当前账号没有下载模板的权限' : '模板下载失败，请重试', 'error');
+      return;
+    }
+    const disposition = res.headers.get('Content-Disposition') ?? '';
+    const matched = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition);
+    const filename = matched?.[1] ? decodeURIComponent(matched[1]) : 'kol-order-import-template.xlsx';
+    const blob = await res.blob();
+    if (!blob.size) {
+      ui.notify('模板内容为空，请检查服务端日志', 'error');
+      return;
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 3000);
+  } catch {
+    ui.notify('模板下载失败，请检查网络', 'error');
+  }
+}
+
+async function previewImport(): Promise<void> {
+  if (!importFile.value) {
+    ui.notify('先选择一个 .xlsx 文件', 'error');
+    return;
+  }
+  importing.value = true;
+  try {
+    importPreview.value = await api.admin.kol.orders.importOps.preview(importFile.value);
+  } catch {
+    // 已提示
+  } finally {
+    importing.value = false;
+  }
+}
+
+async function commitImport(): Promise<void> {
+  const preview = importPreview.value;
+  if (!preview) return;
+  // 只提交能提交的行：ERROR 行由运营在 Excel 里改完再重新预检，
+  // 这一版不做「页面内逐行修正」——表格里改十几个字段比在 Excel 里改更容易出错。
+  const rows = preview.rows.filter((r) => r.status !== 'ERROR' && r.kolId && r.brandId && r.grossCent !== null);
+  if (!rows.length) {
+    ui.notify('没有可导入的行', 'error');
+    return;
+  }
+  try {
+    await ui.confirm(`将导入 ${rows.length} 张商单（跳过 ${preview.rows.length - rows.length} 行有问题的）。导入后单号自动生成，金额按表里的比例固化。确认导入？`);
+  } catch {
+    return;
+  }
+  committing.value = true;
+  try {
+    const res = await api.admin.kol.orders.importOps.commit({
+      rows: rows.map((r) => ({
+        row: r.row,
+        kolId: r.kolId!,
+        brandId: r.brandId!,
+        title: r.raw.title,
+        type: (r.type ?? 'PAID') as KolOrderType,
+        platforms: r.platforms ?? [],
+        deliverable: r.raw.deliverable || null,
+        grossCent: r.grossCent!,
+        commissionBps: r.commissionBps!,
+        acceptDate: r.raw.acceptDate || null,
+        submitDate: r.raw.submitDate || null,
+        productName: r.raw.productName || null,
+        productValueCent: r.raw.productValueYuan ? parseYuanToCent(r.raw.productValueYuan) : null,
+        note: r.raw.note || null,
+      })),
+    });
+    ui.notify(`导入完成：成功 ${res.created} 张${res.failed.length ? `，失败 ${res.failed.length} 张` : ''}`, res.failed.length ? 'error' : 'success');
+    importOpen.value = false;
+    await load();
+  } catch {
+    // 已提示
+  } finally {
+    committing.value = false;
+  }
+}
+
+/* ---------------- 导出 ---------------- */
+const exporting = ref(false);
+
+async function exportCsv(): Promise<void> {
+  exporting.value = true;
+  try {
+    const res = await api.admin.kol.exportCsv({
+      target: 'kol_orders',
+      keyword: keyword.value || undefined,
+      status: (status.value || undefined) as KolOrderStatus | undefined,
+      type: (type.value || undefined) as KolOrderType | undefined,
+      dateFrom: dateRange.value?.[0],
+      dateTo: dateRange.value?.[1],
+    });
+    const a = document.createElement('a');
+    a.href = res.url;
+    const stamp = new Date().toISOString().slice(0, 10);
+    a.download = `KOL商单_${stamp}.csv`;
+    a.click();
+    ui.notify(`已导出 ${res.rows} 张商单`, 'success');
+  } catch {
+    // 已提示
+  } finally {
+    exporting.value = false;
+  }
+}
+
 onMounted(async () => {
   await load();
   await loadOptions();
@@ -289,6 +511,8 @@ onMounted(async () => {
       <h1 class="text-lg font-semibold text-slate-900">商单管理</h1>
       <p class="text-xs text-slate-500">金额与抽成在建单时固化；进入结算批次后不可再改</p>
       <div class="ml-auto flex flex-wrap items-center gap-2">
+        <el-button :loading="exporting" @click="exportCsv">导出 CSV</el-button>
+        <el-button @click="openImport">批量导入</el-button>
         <el-button type="primary" @click="openCreate">+ 新建商单</el-button>
       </div>
     </header>
@@ -342,6 +566,9 @@ onMounted(async () => {
             <div class="flex flex-wrap gap-1">
               <el-button size="small" text :disabled="row.settled"
                 @click="openEdit(row.raw as KolOrderDto)">编辑</el-button>
+              <el-button size="small" text @click="openLinks(row.raw as KolOrderDto)">
+                链接<template v-if="row.publishLinkCount"> {{ row.publishLinkCount }}</template>
+              </el-button>
               <el-button v-if="row.status === 'IN_PROGRESS'" size="small" text type="primary"
                 :loading="acting === row.id" @click="act(row.raw as KolOrderDto, 'DELIVER')">交付</el-button>
               <el-button v-if="row.status === 'IN_PROGRESS' || row.status === 'DELIVERED'" size="small" text
@@ -470,6 +697,109 @@ onMounted(async () => {
         <div class="flex justify-end gap-2">
           <el-button @click="dialogOpen = false">取消</el-button>
           <el-button type="primary" :loading="saving" :disabled="editingSettled" @click="save">保存</el-button>
+        </div>
+      </template>
+    </el-dialog>
+
+    <!-- 发布链接：一单多平台 -->
+    <el-dialog v-model="linkOpen" title="发布链接" width="min(680px, 94vw)" top="6vh">
+      <div v-loading="linkLoading" class="space-y-3">
+        <div class="rounded-lg bg-slate-50 p-2 text-xs text-slate-600">
+          {{ linkOrder?.orderNo }} · {{ linkOrder?.kolNickname }} · {{ linkOrder?.title }}
+        </div>
+        <p class="text-xs text-slate-500">
+          同一张商单可能在小红书、抖音、B 站各发一条，这里按平台逐条登记。
+          保存是整组替换，删掉的链接会真的消失。
+        </p>
+
+        <div v-for="(row, i) in linkRows" :key="i" class="flex flex-wrap items-start gap-2">
+          <el-select v-model="row.platform" style="width: 128px" class="shrink-0">
+            <el-option v-for="(label, key) in SOCIAL_PLATFORM" :key="key" :label="label" :value="key" />
+          </el-select>
+          <el-input v-model="row.url" placeholder="https://…（发布后的作品链接）" class="min-w-[220px] flex-1" />
+          <el-input v-model="row.note" placeholder="备注（选填）" class="min-w-[120px] flex-1" />
+          <el-button class="shrink-0" text type="danger" @click="removeLink(i)">删除</el-button>
+        </div>
+
+        <el-button size="small" plain @click="addLink">+ 再加一条</el-button>
+      </div>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <el-button @click="linkOpen = false">取消</el-button>
+          <el-button type="primary" :loading="linkSaving" @click="saveLinks">保存</el-button>
+        </div>
+      </template>
+    </el-dialog>
+
+    <!-- Excel 批量导入 -->
+    <el-dialog v-model="importOpen" title="批量导入商单" width="min(920px, 96vw)" top="5vh">
+      <div class="max-h-[70vh] space-y-3 overflow-y-auto pr-1">
+        <el-alert type="info" :closable="false" show-icon
+          title="先下载模板，填好后上传预检，确认无误再提交。达人按昵称匹配、品牌按名称匹配，两者都必须先在系统里存在。" />
+
+        <div class="flex flex-wrap items-center gap-2">
+          <el-button @click="downloadTemplate">下载模板</el-button>
+          <input ref="fileInput" type="file" accept=".xlsx" class="hidden" @change="onFilePicked" />
+          <el-button @click="pickFile">选择文件</el-button>
+          <span class="text-xs text-slate-500">{{ importFile?.name ?? '未选择文件' }}</span>
+          <el-button type="primary" :loading="importing" :disabled="!importFile" @click="previewImport">预检</el-button>
+        </div>
+
+        <template v-if="importPreview">
+          <div class="flex flex-wrap gap-2 text-xs">
+            <span class="rounded bg-slate-100 px-2 py-1">共 {{ importPreview.total }} 行</span>
+            <span class="rounded bg-emerald-50 px-2 py-1 text-emerald-700">可导入 {{ importPreview.ok }}</span>
+            <span class="rounded bg-amber-50 px-2 py-1 text-amber-700">需留意 {{ importPreview.warn }}</span>
+            <span class="rounded bg-rose-50 px-2 py-1 text-rose-700">有问题 {{ importPreview.error }}</span>
+          </div>
+          <el-alert v-if="importPreview.fatal" type="error" :closable="false" :title="importPreview.fatal" />
+          <el-alert v-if="importPreview.unknownColumns.length" type="warning" :closable="false"
+            :title="`忽略未知列：${importPreview.unknownColumns.join('、')}`" />
+
+          <el-table :data="importPreview.rows" size="small" max-height="320" border>
+            <el-table-column prop="row" label="行" width="60" />
+            <el-table-column label="状态" width="90">
+              <template #default="{ row }">
+                <span :class="row.status === 'OK' ? 'text-emerald-600' : row.status === 'WARN' ? 'text-amber-600' : 'text-rose-600'">
+                  {{ row.status === 'OK' ? '可导入' : row.status === 'WARN' ? '需留意' : '有问题' }}
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column label="达人 / 品牌" min-width="150">
+              <template #default="{ row }">
+                <p>{{ row.raw.kolNickname || '—' }}</p>
+                <p class="text-xs text-slate-500">{{ row.raw.brandName || '—' }}</p>
+              </template>
+            </el-table-column>
+            <el-table-column label="内容" min-width="160">
+              <template #default="{ row }">
+                <p class="truncate">{{ row.raw.title || '—' }}</p>
+                <p class="truncate text-xs text-slate-500">{{ row.raw.platforms }}</p>
+              </template>
+            </el-table-column>
+            <el-table-column label="金额" min-width="150">
+              <template #default="{ row }">
+                <template v-if="row.grossCent !== null">
+                  <p>{{ money(row.grossCent) }}</p>
+                  <p class="text-xs text-slate-500">抽 {{ money(row.commissionCent) }} · 应付 {{ money(row.netCent) }}</p>
+                </template>
+                <span v-else class="text-xs text-slate-400">—</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="提示" min-width="200">
+              <template #default="{ row }">
+                <p v-for="(m, i) in row.messages" :key="i" class="text-xs"
+                  :class="row.status === 'ERROR' ? 'text-rose-600' : 'text-slate-500'">{{ m }}</p>
+              </template>
+            </el-table-column>
+          </el-table>
+        </template>
+      </div>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <el-button @click="importOpen = false">取消</el-button>
+          <el-button type="primary" :loading="committing" :disabled="!importPreview || importPreview.ok + importPreview.warn === 0"
+            @click="commitImport">确认导入</el-button>
         </div>
       </template>
     </el-dialog>

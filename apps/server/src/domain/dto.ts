@@ -30,6 +30,7 @@ import type {
   KolBrandDto,
   KolOrderDto,
   KolProfileDto,
+  KolPublishLinkDto,
   KolSettlementDto,
   KolSettlementOrderDto,
   KolSocialLinkDto,
@@ -634,6 +635,8 @@ export interface KolOrderRow extends RowDataPacket {
   note: string | null;
   /** 是否已进批次：由 EXISTS 子查询算出（已作废的批次不算进过） */
   settled?: number | boolean | null;
+  /** 发布链接条数：列表接口用子查询算，避免为每行再查一次 */
+  publish_link_count?: number | string | null;
   created_at: string;
   updated_at: string;
 }
@@ -649,7 +652,7 @@ export function kolOrderDtoOf(r: KolOrderRow): KolOrderDto {
     title: r.title,
     type: r.type as KolOrderDto['type'],
     status: r.status as KolOrderDto['status'],
-    platforms: asTextArray(r.platforms),
+    platforms: asTextArray(r.platforms) as KolOrderDto['platforms'],
     deliverable: r.deliverable ?? null,
     grossCent: Number(r.gross_amount_cent ?? 0),
     commissionBps: Number(r.commission_bps ?? 0),
@@ -661,7 +664,28 @@ export function kolOrderDtoOf(r: KolOrderRow): KolOrderDto {
     productValueCent: r.product_value_cent == null ? null : Number(r.product_value_cent),
     note: r.note ?? null,
     settled: Boolean(Number(r.settled ?? 0)),
+    publishLinkCount: Number(r.publish_link_count ?? 0),
+    /** 明细只在详情接口里单独查一次再塞进来，列表接口不查 */
+    publishLinks: [],
     createdAt: iso(r.created_at), updatedAt: iso(r.updated_at),
+  };
+}
+
+export interface KolPublishLinkRow extends RowDataPacket {
+  id: string;
+  platform: string;
+  url: string;
+  note: string | null;
+  created_at: string;
+}
+
+export function kolPublishLinkDtoOf(r: KolPublishLinkRow): KolPublishLinkDto {
+  return {
+    id: String(r.id),
+    platform: r.platform as KolPublishLinkDto['platform'],
+    url: r.url,
+    note: r.note ?? null,
+    createdAt: iso(r.created_at),
   };
 }
 
@@ -682,6 +706,7 @@ export interface KolSettlementRow extends RowDataPacket {
   paid_by_name?: string | null;
   paid_method: string | null;
   paid_ref: string | null;
+  voucher_urls: unknown;
   remark: string | null;
   created_at: string;
   updated_at: string;
@@ -705,6 +730,7 @@ export function kolSettlementDtoOf(r: KolSettlementRow): KolSettlementDto {
     paidByName: r.paid_by_name ?? null,
     paidMethod: r.paid_method ?? null,
     paidRef: r.paid_ref ?? null,
+    voucherUrls: asUrlArray(r.voucher_urls),
     remark: r.remark ?? null,
     createdAt: iso(r.created_at), updatedAt: iso(r.updated_at),
   };

@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
+import type { EChartsCoreOption } from 'echarts/core';
 import type { KolOverviewDto } from '@photo/shared';
 import { api } from '../../api';
 import { money } from '../../utils/money';
+import { KOL_ORDER_TYPE } from '../../utils/kolLabels';
+import CkChart from '../../components/cockpit/CkChart.vue';
 
 const router = useRouter();
 const loading = ref(false);
@@ -58,6 +61,67 @@ async function load(): Promise<void> {
     loading.value = false;
   }
 }
+
+const yuan = (cent: number): number => Math.round(cent) / 100;
+
+/**
+ * 近 6 个月趋势：柱子看规模、折线看公司实际留下多少。
+ * 用「品牌支付 / 应付达人」两根柱而不是一根总量柱，是为了让抽成比例的变化直接看得出来
+ * ——只画总量的话，抽成从 30% 降到 10% 在图上是完全看不见的。
+ * 金额一律换算成元再交给 ECharts：分做坐标轴会出现「123456」这种看不懂的刻度。
+ */
+const trendOption = computed<EChartsCoreOption>(() => {
+  const trend = data.value?.trend ?? [];
+  return {
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      valueFormatter: (v: unknown) => `¥${Number(v ?? 0).toFixed(2)}`,
+    },
+    legend: { data: ['品牌支付', '公司抽成', '应付达人'], top: 0, textStyle: { fontSize: 11 } },
+    grid: { left: 8, right: 8, top: 34, bottom: 4, containLabel: true },
+    xAxis: {
+      type: 'category',
+      data: trend.map((t) => `${Number(t.month.slice(5))}月`),
+      axisLabel: { fontSize: 11 },
+    },
+    yAxis: {
+      type: 'value',
+      axisLabel: { fontSize: 11, formatter: (v: number) => `¥${v}` },
+      splitLine: { lineStyle: { type: 'dashed' } },
+    },
+    series: [
+      { name: '品牌支付', type: 'bar', barMaxWidth: 22, itemStyle: { color: '#3b82f6' }, data: trend.map((t) => yuan(t.grossCent)) },
+      { name: '公司抽成', type: 'line', smooth: true, symbolSize: 6, itemStyle: { color: '#f59e0b' }, data: trend.map((t) => yuan(t.commissionCent)) },
+      { name: '应付达人', type: 'bar', barMaxWidth: 22, itemStyle: { color: '#10b981' }, data: trend.map((t) => yuan(t.netCent)) },
+    ],
+  };
+});
+
+/** 商单类型分布：只统计未取消的单，环图比柱状更容易看出「主要靠哪种合作」 */
+const typeOption = computed<EChartsCoreOption>(() => {
+  const rows = data.value?.typeBreakdown ?? [];
+  return {
+    tooltip: { trigger: 'item', formatter: '{b}：{c} 张（{d}%）' },
+    legend: { orient: 'vertical', right: 0, top: 'center', textStyle: { fontSize: 11 } },
+    series: [
+      {
+        type: 'pie',
+        radius: ['46%', '70%'],
+        center: ['38%', '50%'],
+        avoidLabelOverlap: true,
+        label: { show: false },
+        data: rows.map((r) => ({
+          name: KOL_ORDER_TYPE[r.type]?.label ?? r.type,
+          value: r.orderCount,
+        })),
+      },
+    ],
+  };
+});
+
+const hasTrend = computed(() => (data.value?.trend ?? []).some((t) => t.orderCount > 0));
+const hasTypes = computed(() => (data.value?.typeBreakdown ?? []).length > 0);
 
 onMounted(load);
 </script>
@@ -116,6 +180,26 @@ onMounted(load);
         <p class="mt-3 text-xs text-slate-400">
           结算只对管理员开放；运营可以录单、跟进，但不能确认金额或登记打款。
         </p>
+      </el-card>
+    </div>
+
+    <div class="grid grid-cols-1 gap-3 lg:grid-cols-[1.6fr_1fr]">
+      <el-card shadow="never" class="!rounded-xl">
+        <div class="flex items-baseline gap-2">
+          <p class="text-sm font-medium text-slate-800">近 6 个月趋势</p>
+          <p class="text-xs text-slate-400">只统计已完成（COMPLETED）的商单</p>
+        </div>
+        <CkChart v-if="hasTrend" :option="trendOption" height="240px" />
+        <p v-else class="py-10 text-center text-xs text-slate-400">
+          最近 6 个月还没有已完成的商单。等第一单走完「已完成」就会出现在这里。
+        </p>
+      </el-card>
+
+      <el-card shadow="never" class="!rounded-xl">
+        <p class="text-sm font-medium text-slate-800">商单类型分布</p>
+        <p class="mt-0.5 text-xs text-slate-400">近 6 个月，不含已取消</p>
+        <CkChart v-if="hasTypes" :option="typeOption" height="240px" />
+        <p v-else class="py-10 text-center text-xs text-slate-400">还没有商单。</p>
       </el-card>
     </div>
   </section>

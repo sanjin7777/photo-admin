@@ -11,6 +11,7 @@ import {
   KOL_COMMISSION_BPS_MAX,
   KOL_ORDER_STATUSES,
   KOL_ORDER_TYPES,
+  KOL_PLATFORMS,
   KOL_PROFILE_STATUSES,
   KOL_SETTLE_MODES,
   KOL_SETTLEMENT_STATUSES,
@@ -93,7 +94,7 @@ export const kolOrderCreateSchema = z
     brandId: idSchema,
     title: z.string().trim().min(1, '商单标题必填').max(200),
     type: z.enum(KOL_ORDER_TYPES).default('PAID'),
-    platforms: z.array(z.string().trim().min(1).max(32)).max(10).default([]),
+    platforms: z.array(z.enum(KOL_PLATFORMS)).max(10).default([]),
     deliverable: z.string().trim().max(1000).nullable().optional(),
     grossCent: centSchema,
     /**
@@ -155,6 +156,51 @@ export const kolOrderActionSchema = z
   .strict();
 export type KolOrderActionPayload = z.infer<typeof kolOrderActionSchema>;
 
+/**
+ * 发布链接：整组替换而不是逐条增删。
+ * 前端就是一个动态列表，逐条维护要处理「新增还没 id」「删了要回滚」这些分支；
+ * 整组替换在事务里 delete + insert，语义与用户操作一致（所见即所得）。
+ */
+export const kolOrderLinksSchema = z
+  .object({
+    links: z
+      .array(
+        z
+          .object({
+            platform: z.enum(KOL_PLATFORMS, { message: '请选择平台' }),
+            /** 只收 http(s)：`javascript:` 之类的链接贴进后台就等于给自己埋 XSS */
+            url: z
+              .string()
+              .trim()
+              .min(1, '链接不能为空')
+              .max(512)
+              .refine((v) => /^https?:\/\//i.test(v), '链接需以 http:// 或 https:// 开头'),
+            note: z.string().trim().max(200).nullable().optional(),
+          })
+          .strict(),
+      )
+      .max(20, '一张商单最多记 20 条发布链接'),
+  })
+  .strict();
+export type KolOrderLinksPayload = z.infer<typeof kolOrderLinksSchema>;
+
+/** 转账凭证：只允许同源上传返回的路径或 http(s)，同样挡掉 javascript: */
+export const kolSettlementVouchersSchema = z
+  .object({
+    voucherUrls: z
+      .array(
+        z
+          .string()
+          .trim()
+          .min(1)
+          .max(512)
+          .refine((v) => /^(https?:\/\/|\/)/i.test(v), '凭证需为上传得到的图片地址'),
+      )
+      .max(6, '最多 6 张凭证'),
+  })
+  .strict();
+export type KolSettlementVouchersPayload = z.infer<typeof kolSettlementVouchersSchema>;
+
 /* ---------------- 结算批次 ---------------- */
 
 export const kolSettlementCreateSchema = z
@@ -185,3 +231,57 @@ export const kolSettlementListQuerySchema = pageQuerySchema.extend({
   kolId: idSchema.optional(),
 });
 export type KolSettlementListQueryInput = z.infer<typeof kolSettlementListQuerySchema>;
+
+/* ---------------- Excel 批量导入 ---------------- */
+
+/**
+ * 提交导入结果：前端把预览里用户确认过的行原样回传，服务端**重新校验一遍**。
+ * 不能只信预览：文件解析与提交之间可能隔了几分钟，期间达人可能被删、商单比例可能被改。
+ */
+export const kolOrderImportCommitSchema = z
+  .object({
+    rows: z
+      .array(
+        z
+          .object({
+            row: z.number().int().min(2).max(100_000),
+            kolId: idSchema,
+            brandId: idSchema,
+            title: z.string().trim().min(1, '商单标题必填').max(200),
+            type: z.enum(KOL_ORDER_TYPES),
+            platforms: z.array(z.enum(KOL_PLATFORMS)).max(10).default([]),
+            deliverable: z.string().trim().max(1000).nullable().optional(),
+            grossCent: centSchema,
+            commissionBps: commissionBpsSchema,
+            acceptDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+            submitDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+            productName: z.string().trim().max(200).nullable().optional(),
+            productValueCent: centSchema.nullable().optional(),
+            note: z.string().trim().max(1000).nullable().optional(),
+          })
+          .strict(),
+      )
+      .min(1, '没有可导入的行')
+      .max(500),
+  })
+  .strict();
+export type KolOrderImportCommitPayload = z.infer<typeof kolOrderImportCommitSchema>;
+
+/* ---------------- 导出 ---------------- */
+
+export const KOL_EXPORT_TARGETS = ['kol_orders', 'kol_settlements'] as const;
+export type KolExportTarget = (typeof KOL_EXPORT_TARGETS)[number];
+
+export const kolExportSchema = z
+  .object({
+    target: z.enum(KOL_EXPORT_TARGETS),
+    /** 导出沿用列表页的筛选，避免「看着筛了却导了全部」 */
+    keyword: z.string().trim().max(64).optional(),
+    status: z.string().trim().max(32).optional(),
+    type: z.enum(KOL_ORDER_TYPES).optional(),
+    kolId: idSchema.optional(),
+    dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  })
+  .strict();
+export type KolExportPayload = z.infer<typeof kolExportSchema>;

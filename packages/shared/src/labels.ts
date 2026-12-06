@@ -6,6 +6,8 @@
  *
  * 这里只做「枚举 → 中文」，不含颜色；颜色属于前端展示层，在 apps/admin 里维护。
  */
+import { KOL_PLATFORMS } from './enums';
+
 export const STATUS_LABELS: Readonly<Record<string, string>> = {
   /* 场次状态 */
   DRAFT: '草稿',
@@ -125,6 +127,9 @@ export const STATUS_LABELS: Readonly<Record<string, string>> = {
   KOL_ORDER_STATUS_CHANGE: '商单状态变更',
   KOL_SETTLEMENT_CREATE: '生成结算批次',
   KOL_SETTLEMENT_STATUS_CHANGE: '结算状态变更',
+  KOL_ORDER_LINKS: '维护发布链接',
+  KOL_ORDER_IMPORT: '批量导入商单',
+  KOL_SETTLEMENT_VOUCHER: '上传结算凭证',
   /** 商单状态（COMPLETED / CANCELLED 与报名共用同一批文案，此处只补新增的） */
   DELIVERED: '已交付',
   IN_PROGRESS: '进行中',
@@ -209,6 +214,89 @@ export const KOL_SETTLE_MODE_LABELS: Readonly<Record<string, string>> = {
 export function kolSettleModeLabel(key: string | null | undefined): string {
   if (key == null || key === '') return '—';
   return KOL_SETTLE_MODE_LABELS[key] ?? key;
+}
+
+/**
+ * 投放平台的中文名。
+ *
+ * 与 `KOL_PLATFORMS` 一一对应。后台的下拉、CSV 导出、导入预检的报错文案都读这里，
+ * 避免同一个平台在三处各写一份中文名，将来加平台要改三个地方。
+ */
+export const PLATFORM_LABELS: Readonly<Record<string, string>> = {
+  XIAOHONGSHU: '小红书',
+  DOUYIN: '抖音',
+  BILIBILI: 'B站',
+  WEIBO: '微博',
+  INSTAGRAM: 'Instagram',
+  OTHER: '其他',
+};
+
+export function platformLabel(key: string | null | undefined): string {
+  if (key == null || key === '') return '—';
+  return PLATFORM_LABELS[key] ?? key;
+}
+
+/** 平台别名：接口只收代码，但人填 Excel / 复制粘贴时写的永远是中文或口语缩写 */
+const PLATFORM_ALIASES: Readonly<Record<string, string>> = {
+  小红书: 'XIAOHONGSHU',
+  红书: 'XIAOHONGSHU',
+  薯: 'XIAOHONGSHU',
+  XHS: 'XIAOHONGSHU',
+  xhs: 'XIAOHONGSHU',
+  抖音: 'DOUYIN',
+  DY: 'DOUYIN',
+  抖: 'DOUYIN',
+  b站: 'BILIBILI',
+  B站: 'BILIBILI',
+  BILI: 'BILIBILI',
+  bilibili: 'BILIBILI',
+  微博: 'WEIBO',
+  WB: 'WEIBO',
+  weibo: 'WEIBO',
+  ins: 'INSTAGRAM',
+  INS: 'INSTAGRAM',
+  instagram: 'INSTAGRAM',
+  其他: 'OTHER',
+  other: 'OTHER',
+};
+
+/**
+ * 把用户写的平台串认成平台代码。
+ *
+ * 认不出返回 null —— 调用方必须当错误处理，**不能猜一个默认值**：
+ * 猜成「其他」会让统计彻底失真，而且用户不会发现。
+ */
+export function parsePlatform(input: string | null | undefined): string | null {
+  if (input == null) return null;
+  const text = input.trim();
+  if (text === '') return null;
+  if ((KOL_PLATFORMS as readonly string[]).includes(text)) return text;
+  const upper = text.toUpperCase();
+  if ((KOL_PLATFORMS as readonly string[]).includes(upper)) return upper;
+  return PLATFORM_ALIASES[text] ?? PLATFORM_ALIASES[upper] ?? null;
+}
+
+/**
+ * 解析一串平台（逗号/顿号/斜杠/空格分隔）。
+ *
+ * 返回 `codes` 与 `unknown` 两半：unknown 不是被静默丢掉，而是交给调用方
+ * 变成一条校验错误，让用户在预检阶段就改掉。
+ */
+export function parsePlatforms(text: string | null | undefined): { codes: string[]; unknown: string[] } {
+  if (text == null) return { codes: [], unknown: [] };
+  const codes: string[] = [];
+  const unknown: string[] = [];
+  for (const token of text.split(/[,，、/;；\s]+/)) {
+    const trimmed = token.trim();
+    if (trimmed === '') continue;
+    const code = parsePlatform(trimmed);
+    if (code == null) {
+      if (!unknown.includes(trimmed)) unknown.push(trimmed);
+    } else if (!codes.includes(code)) {
+      codes.push(code);
+    }
+  }
+  return { codes: codes.slice(0, 10), unknown };
 }
 
 /** 把枚举数组拼成中文，如 ['ADMIN','OPERATOR'] → 管理员 / 运营 */
