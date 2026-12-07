@@ -10,12 +10,15 @@
  */
 import type { Cent, Id, ISODateTime, Paginated, PageQuery } from './common';
 import type {
+  KolAssetSaleStatus,
   KolOrderStatus,
   KolOrderType,
   KolPlatform,
   KolProfileStatus,
+  KolReceiptStatus,
   KolSettleMode,
   KolSettlementStatus,
+  KolTodoPriority,
 } from '../enums';
 import type { ModelMeasurements } from './domain';
 
@@ -335,4 +338,274 @@ export interface KolOrderImportFailureDto {
 export interface KolOrderImportResultDto {
   created: number;
   failed: KolOrderImportFailureDto[];
+}
+
+/* ---------------- 商单模板 ---------------- */
+
+/**
+ * 商单模板：只存「可复用的业务字段」，不存状态、日期与关联（达人/品牌要重新选）。
+ *
+ * 这样一键创建出来的永远是一张干净的进行中商单，不会把上一条的完成状态或
+ * 结算批次带过来 —— 模板一旦能带状态，就会出现「新建的单已结算」这种脏数据。
+ */
+export interface KolOrderTemplateDto {
+  id: Id;
+  name: string;
+  title: string;
+  type: KolOrderType;
+  platforms: KolPlatform[];
+  grossCent: Cent;
+  /** null = 沿用所选达人的默认比例 */
+  commissionBps: number | null;
+  deliverable: string | null;
+  productName: string | null;
+  productValueCent: Cent | null;
+  note: string | null;
+  createdAt: ISODateTime;
+  updatedAt: ISODateTime;
+}
+
+export interface KolOrderTemplateListQuery extends PageQuery {
+  keyword?: string;
+}
+
+export type KolOrderTemplatePage = Paginated<KolOrderTemplateDto>;
+
+/* ---------------- 商单沟通记录 ---------------- */
+
+/**
+ * 商单的沟通记录（品牌改稿要求、达人反馈、电话沟通要点）。
+ *
+ * 追加式：只允许新增与删除，不允许编辑 —— 沟通记录的价值在于「当时说了什么」，
+ * 允许改就等于允许事后美化，出纠纷时没有任何证明力。
+ */
+export interface KolOrderCommentDto {
+  id: Id;
+  orderId: Id;
+  content: string;
+  authorId: Id | null;
+  authorName: string | null;
+  createdAt: ISODateTime;
+}
+
+export interface KolOrderCommentListQuery extends PageQuery {}
+
+export type KolOrderCommentPage = Paginated<KolOrderCommentDto>;
+
+/* ---------------- 付费推广 ---------------- */
+
+/**
+ * 付费推广（投流）记录：这笔商单为了拿到流量额外花了多少。
+ *
+ * 与商单金额分开存：推广费不是收入也不是抽成基数，只用于统计「这个平台值不值得接」。
+ * 放在商单表上只能存一个数，而真实情况是一单可能在两个平台各投一笔。
+ */
+export interface KolPaidPromotionDto {
+  id: Id;
+  orderId: Id;
+  platform: KolPlatform;
+  amountCent: Cent;
+  note: string | null;
+  createdAt: ISODateTime;
+}
+
+/* ---------------- 品牌回款 ---------------- */
+
+/**
+ * 品牌回款（应收）：品牌把商单的钱打给公司这一步。
+ *
+ * 与结算批次是两回事：结算批次管「公司付给达人」，回款管「品牌付给公司」。
+ * 两者都落库之后，「本月赚了多少」才不是一句空话 ——
+ * 只有回款已收、批次已付的单，才是真正落袋的。
+ */
+export interface KolReceiptDto {
+  orderId: Id;
+  orderNo: string;
+  title: string;
+  kolId: Id;
+  kolNickname: string;
+  brandId: Id;
+  brandName: string;
+  grossCent: Cent;
+  receivedCent: Cent;
+  /** 未收金额 = 应收 - 已收，已作废/免收时为 0 */
+  outstandingCent: Cent;
+  status: KolReceiptStatus;
+  receivedAt: ISODateTime | null;
+  receivedMethod: string | null;
+  receiptNote: string | null;
+  acceptDate: string | null;
+  submitDate: string | null;
+  /** 是否已进入未作废的结算批次：回款和结算是两条线，页面要同时显示 */
+  settled: boolean;
+}
+
+export interface KolReceiptListQuery extends PageQuery {
+  keyword?: string;
+  status?: KolReceiptStatus;
+  brandId?: Id;
+  /** 按接单日筛选（东八区口径），与商单列表同一套参数 */
+  dateFrom?: string;
+  dateTo?: string;
+}
+
+export type KolReceiptPage = Paginated<KolReceiptDto>;
+
+/* ---------------- 待办与日程 ---------------- */
+
+export interface KolTodoDto {
+  id: Id;
+  content: string;
+  priority: KolTodoPriority;
+  category: string;
+  completed: boolean;
+  /** 截止日 `YYYY-MM-DD`，日程视图按它在日历上落点 */
+  dueDate: string;
+  orderId: Id | null;
+  orderNo: string | null;
+  brandId: Id | null;
+  brandName: string | null;
+  note: string | null;
+  createdAt: ISODateTime;
+  updatedAt: ISODateTime;
+}
+
+export interface KolTodoListQuery extends PageQuery {
+  keyword?: string;
+  priority?: KolTodoPriority;
+  category?: string;
+  completed?: boolean;
+  dateFrom?: string;
+  dateTo?: string;
+}
+
+export type KolTodoPage = Paginated<KolTodoDto>;
+
+/** 日历上的一天：把「接单日 / 交稿日 / 待办截止」三种来源合成一个列表 */
+export interface KolCalendarEventDto {
+  id: string;
+  kind: 'ACCEPT' | 'SUBMIT' | 'TODO';
+  /** `YYYY-MM-DD` */
+  date: string;
+  title: string;
+  /** 关联的商单号或品牌名，日历格子放不下时前端只显示 title */
+  meta: string | null;
+  done: boolean;
+  priority: KolTodoPriority | null;
+}
+
+export interface KolCalendarQuery {
+  /** `YYYY-MM`，缺省为本月（东八区） */
+  month?: string;
+}
+
+export interface KolCalendarDto {
+  month: string;
+  events: KolCalendarEventDto[];
+}
+
+/* ---------------- 资产库（置换所得产品） ---------------- */
+
+export interface KolAssetDto {
+  id: Id;
+  orderId: Id | null;
+  orderNo: string | null;
+  brandName: string | null;
+  productName: string;
+  productValueCent: Cent;
+  imageUrls: string[];
+  saleStatus: KolAssetSaleStatus;
+  soldAmountCent: Cent;
+  soldDate: string | null;
+  note: string | null;
+  createdAt: ISODateTime;
+}
+
+export interface KolAssetListQuery extends PageQuery {
+  keyword?: string;
+  saleStatus?: KolAssetSaleStatus;
+  brandId?: Id;
+}
+
+export type KolAssetPage = Paginated<KolAssetDto>;
+
+/* ---------------- 数据统计 ---------------- */
+
+/**
+ * 数据统计：按自然年（东八区）聚合。
+ *
+ * 与「商务概览」的分工：概览回答「现在欠多少、卡在哪」，
+ * 统计回答「这一年赚了多少、哪个平台/品牌值钱」。两者的时间口径不同，
+ * 所以不复用同一个接口 —— 混在一起迟早出现「概览说本月 3 千、统计说 2 千」。
+ */
+export interface KolAnalyticsDto {
+  year: number;
+  /** 口径：接单日在所选年份内的商单（不含已取消） */
+  orderCount: number;
+  completedCount: number;
+  cancelledCount: number;
+  grossCent: Cent;
+  commissionCent: Cent;
+  netCent: Cent;
+  /** 平均客单价 = gross / orderCount，四舍五入到分 */
+  avgOrderCent: Cent;
+  /** 完成率，万分比（0..10000），前端按百分比显示 */
+  completionRateBps: number;
+  /** 付费推广合计 */
+  promotionCent: Cent;
+  /** 品牌回款：已收 / 未收 */
+  receivedCent: Cent;
+  outstandingCent: Cent;
+  /** 近 12 个月（含本月）的月度趋势，按月份升序 */
+  monthly: KolAnalyticsMonthDto[];
+  /** 各平台的单数与金额（按单数降序） */
+  platforms: KolAnalyticsPlatformDto[];
+  /** 各状态单数（用于看积压） */
+  statuses: KolAnalyticsStatusDto[];
+  /** 品牌收入排行（按金额降序，最多 5 条） */
+  brands: KolAnalyticsBrandDto[];
+  /** 达人应付排行（按净额降序，最多 5 条） */
+  kols: KolAnalyticsKolDto[];
+}
+
+export interface KolAnalyticsMonthDto {
+  /** `YYYY-MM` */
+  month: string;
+  orderCount: number;
+  grossCent: Cent;
+  commissionCent: Cent;
+  netCent: Cent;
+  promotionCent: Cent;
+}
+
+export interface KolAnalyticsPlatformDto {
+  platform: KolPlatform;
+  orderCount: number;
+  grossCent: Cent;
+}
+
+export interface KolAnalyticsStatusDto {
+  status: KolOrderStatus;
+  orderCount: number;
+}
+
+export interface KolAnalyticsBrandDto {
+  brandId: Id;
+  brandName: string;
+  orderCount: number;
+  grossCent: Cent;
+}
+
+export interface KolAnalyticsKolDto {
+  kolId: Id;
+  kolNickname: string;
+  orderCount: number;
+  netCent: Cent;
+}
+
+export interface KolAnalyticsQuery {
+  /** 不传则当前自然年（东八区） */
+  year?: number;
+  brandId?: Id;
+  kolId?: Id;
 }

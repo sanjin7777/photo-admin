@@ -49,6 +49,32 @@ export const KOL_SETTLE_MODE: Record<string, string> = {
   COMPANY: '公司',
 };
 
+/** 品牌回款状态：与「结算 PAID=已打款」不同义，别混用 */
+export const KOL_RECEIPT_STATUS: Record<string, Badge> = {
+  PENDING: { label: '未回款', cls: 'bg-rose-50 text-rose-700' },
+  PARTIAL: { label: '部分回款', cls: 'bg-amber-50 text-amber-700' },
+  RECEIVED: { label: '已回款', cls: 'bg-emerald-50 text-emerald-700' },
+  WAIVED: { label: '免收', cls: 'bg-slate-100 text-slate-500' },
+};
+
+export const KOL_TODO_PRIORITY: Record<string, Badge> = {
+  HIGH: { label: '高', cls: 'bg-rose-50 text-rose-700' },
+  MEDIUM: { label: '中', cls: 'bg-amber-50 text-amber-700' },
+  LOW: { label: '低', cls: 'bg-slate-100 text-slate-600' },
+};
+
+export const KOL_ASSET_SALE: Record<string, Badge> = {
+  KEEP: { label: '保留', cls: 'bg-blue-50 text-blue-700' },
+  SOLD: { label: '已售', cls: 'bg-emerald-50 text-emerald-700' },
+};
+
+/** 日历上三种事件来源的配色（与图例一致） */
+export const KOL_CALENDAR_KIND: Record<string, Badge> = {
+  ACCEPT: { label: '接单日', cls: 'bg-emerald-50 text-emerald-700' },
+  SUBMIT: { label: '交稿日', cls: 'bg-amber-50 text-amber-700' },
+  TODO: { label: '待办', cls: 'bg-blue-50 text-blue-700' },
+};
+
 export function kolBadge(table: Record<string, Badge>, key: string | null | undefined): Badge {
   if (!key) return FALLBACK;
   return table[key] ?? { label: key, cls: FALLBACK.cls };

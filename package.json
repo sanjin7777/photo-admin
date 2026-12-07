@@ -10,9 +10,7 @@
     "verify:routes": "pnpm --filter @photo/server exec tsx --tsconfig tsconfig.json ../../scripts/verify-routes.ts",
     "dev:server": "pnpm --filter @photo/server dev",
     "dev:web": "pnpm --filter @photo/web dev",
-    "dev:admin": "pnpm --filter @photo/admin dev",
-    "dev:web:mock": "pnpm --filter @photo/web dev:mock",
-    "dev:admin:mock": "pnpm --filter @photo/admin dev:mock"
+    "dev:admin": "pnpm --filter @photo/admin dev"
   },
   "devDependencies": {
     "esbuild": "^0.21.5",

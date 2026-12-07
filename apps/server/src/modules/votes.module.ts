@@ -162,7 +162,7 @@ export function mountVotes(app: Express): void {
     if (!identity) throw new AppError(BIZ_CODES.UNAUTHORIZED);
     await assertActiveSvip(identity.userId);
     const campaign = await loadCampaign(req.params.id);
-    // 客户端实时票数：开放 / 截止 / 已发布都返回聚合数，草稿尚未开放不返回（与 Mock 对齐）
+    // 客户端实时票数：开放 / 截止 / 已发布都返回聚合数，草稿尚未开放不返回
     if (campaign.status === 'DRAFT') throw new AppError(BIZ_CODES.VOTE_CLOSED, '投票尚未开放');
     const [rows] = await pool.execute<RowDataPacket[]>(
       `SELECT o.id AS option_id, o.name, COUNT(v.id) AS cnt

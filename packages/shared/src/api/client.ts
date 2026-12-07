@@ -67,21 +67,41 @@ import type {
   UploadResultDto,
 } from '../types/imports';
 import type {
+  KolAnalyticsDto,
+  KolAnalyticsQuery,
+  KolAssetDto,
+  KolAssetListQuery,
+  KolAssetPage,
   KolBrandDto,
   KolBrandListQuery,
   KolBrandPage,
+  KolCalendarDto,
+  KolCalendarQuery,
   KolModelOptionDto,
+  KolOrderCommentDto,
+  KolOrderCommentListQuery,
+  KolOrderCommentPage,
   KolOrderDto,
   KolOrderImportPreviewDto,
   KolOrderImportResultDto,
   KolOrderListQuery,
   KolOrderPage,
+  KolOrderTemplateDto,
+  KolOrderTemplateListQuery,
+  KolOrderTemplatePage,
   KolOverviewDto,
+  KolPaidPromotionDto,
   KolProfileListQuery,
   KolProfilePage,
+  KolReceiptDto,
+  KolReceiptListQuery,
+  KolReceiptPage,
   KolSettlementDetailDto,
   KolSettlementListQuery,
   KolSettlementPage,
+  KolTodoDto,
+  KolTodoListQuery,
+  KolTodoPage,
 } from '../types/kol';
 import type {
   AdminCouponIssuePayload,
@@ -103,16 +123,23 @@ import type {
   InviteCodeListQueryInput,
   CompCardTemplatePayload,
   KolBrandPayload,
+  KolAssetPayload,
   KolExportPayload,
   KolOrderActionPayload,
+  KolOrderCommentPayload,
   KolOrderCreatePayload,
   KolOrderImportCommitPayload,
   KolOrderLinksPayload,
+  KolOrderTemplatePayload,
   KolOrderUpdatePayload,
+  KolPaidPromotionPayload,
   KolProfilePayload,
+  KolReceiptSettlePayload,
   KolSettlementActionPayload,
   KolSettlementCreatePayload,
   KolSettlementVouchersPayload,
+  KolTodoPayload,
+  KolTodoUpdatePayload,
   LoginPayload,
   MembershipGrantPayload,
   MembershipRevokePayload,
@@ -462,6 +489,77 @@ export function createApiClient(http: HttpClient) {
           save: (payload: CompCardTemplatePayload) =>
             http.put<CompCardTemplatePayload>(ENDPOINTS.admin.kol.compCardTemplate, payload),
         },
+
+        /**
+         * 商单模板：一键创建重复商单。
+         * 刻意不带达人/品牌/状态/日期 —— 模板复用「投放方式」，人和品牌每次都不同。
+         */
+        orderTemplates: {
+          list: (query: KolOrderTemplateListQuery = {}) =>
+            http.get<KolOrderTemplatePage>(ENDPOINTS.admin.kol.orderTemplates, { params: query }),
+          create: (payload: KolOrderTemplatePayload) =>
+            http.post<{ id: string }>(ENDPOINTS.admin.kol.orderTemplates, payload),
+          update: (id: string, payload: Partial<KolOrderTemplatePayload>) =>
+            http.patch<{ id: string }>(ENDPOINTS.admin.kol.orderTemplate(id), payload),
+          remove: (id: string) =>
+            http.delete<{ id: string }>(ENDPOINTS.admin.kol.orderTemplate(id)),
+        },
+
+        /** 沟通记录：只增与删，不提供编辑（能改就等于能事后美化） */
+        comments: {
+          list: (orderId: string, query: KolOrderCommentListQuery = {}) =>
+            http.get<KolOrderCommentPage>(ENDPOINTS.admin.kol.orderComments(orderId), { params: query }),
+          add: (orderId: string, payload: KolOrderCommentPayload) =>
+            http.post<KolOrderCommentDto>(ENDPOINTS.admin.kol.orderComments(orderId), payload),
+          remove: (orderId: string, commentId: string) =>
+            http.delete<{ id: string }>(ENDPOINTS.admin.kol.orderComment(orderId, commentId)),
+        },
+
+        /** 付费推广：推广费不是收入，也不是抽成基数，单独成表 */
+        promotions: {
+          list: (orderId: string) =>
+            http.get<KolPaidPromotionDto[]>(ENDPOINTS.admin.kol.orderPromotions(orderId)),
+          add: (orderId: string, payload: KolPaidPromotionPayload) =>
+            http.post<KolPaidPromotionDto>(ENDPOINTS.admin.kol.orderPromotions(orderId), payload),
+          remove: (orderId: string, promotionId: string) =>
+            http.delete<{ id: string }>(ENDPOINTS.admin.kol.orderPromotion(orderId, promotionId)),
+        },
+
+        /** 品牌回款：一张商单一条应收，回款与达人结算正交 */
+        receipts: {
+          list: (query: KolReceiptListQuery = {}) =>
+            http.get<KolReceiptPage>(ENDPOINTS.admin.kol.receipts, { params: query }),
+          settle: (orderId: string, payload: KolReceiptSettlePayload) =>
+            http.patch<KolReceiptDto>(ENDPOINTS.admin.kol.receipt(orderId), payload),
+        },
+
+        /** 待办与日程 */
+        todos: {
+          list: (query: KolTodoListQuery = {}) =>
+            http.get<KolTodoPage>(ENDPOINTS.admin.kol.todos, { params: query }),
+          create: (payload: KolTodoPayload) =>
+            http.post<{ id: string }>(ENDPOINTS.admin.kol.todos, payload),
+          update: (id: string, payload: KolTodoUpdatePayload) =>
+            http.patch<{ id: string }>(ENDPOINTS.admin.kol.todo(id), payload),
+          remove: (id: string) => http.delete<{ id: string }>(ENDPOINTS.admin.kol.todo(id)),
+          calendar: (query: KolCalendarQuery = {}) =>
+            http.get<KolCalendarDto>(ENDPOINTS.admin.kol.calendar, { params: query }),
+        },
+
+        /** 资产库：置换/E 卡商单产出的实物 */
+        assets: {
+          list: (query: KolAssetListQuery = {}) =>
+            http.get<KolAssetPage>(ENDPOINTS.admin.kol.assets, { params: query }),
+          create: (payload: KolAssetPayload) =>
+            http.post<{ id: string }>(ENDPOINTS.admin.kol.assets, payload),
+          update: (id: string, payload: Partial<KolAssetPayload>) =>
+            http.patch<{ id: string }>(ENDPOINTS.admin.kol.asset(id), payload),
+          remove: (id: string) => http.delete<{ id: string }>(ENDPOINTS.admin.kol.asset(id)),
+        },
+
+        /** 数据统计：按自然年聚合，与「概览」（近 6 月待办口径）分开 */
+        analytics: (query: KolAnalyticsQuery = {}) =>
+          http.get<KolAnalyticsDto>(ENDPOINTS.admin.kol.analytics, { params: query }),
       },
 
       /**

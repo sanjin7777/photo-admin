@@ -250,16 +250,18 @@ assert.ok(!capsNoneP.has('vote:result:read'), '普通用户不应能查看投票
 assert.ok(read('apps/server/src/modules/votes.module.ts').includes("requireCapabilities('vote:result:read')"),
   '投票结果接口须按 vote:result:read 判权');
 
-// ---- 10) 会员导入与本地 Mock 的落地检查 ----
 const importModule = read('apps/server/src/modules/member-import.ts');
 assert.ok(importModule.includes("requireCapabilities('admin:membership:grant')"), '导入接口须按会员授予能力判权');
 assert.ok(importModule.includes('import/preview') && importModule.includes('import/commit'), '须有 preview/commit 两阶段');
 assert.ok(importModule.includes('utf8mb4') || importModule.includes('cellDates'), '须处理 Excel 日期');
 assert.ok(read('apps/server/src/migrations/001_init.sql').includes('image_url'), '投票选项须有图片列');
+// Mock 层已移除（本地直接连真实后端），两个 vite 配置都必须是「无条件代理到 3000」
 for (const p of ['apps/web/vite.config.ts', 'apps/admin/vite.config.ts']) {
-  assert.ok(read(p).includes('mockApiPlugin'), `${p}: 须接入 Mock 插件`);
+  const cfg = read(p);
+  assert.ok(!cfg.includes('mockApiPlugin'), `${p}: 不得再接入本地 Mock 插件`);
+  assert.ok(cfg.includes("'/api': { target: 'http://127.0.0.1:3000'"), `${p}: 须代理 /api 到本地后端`);
+  assert.ok(cfg.includes("'/uploads': { target: 'http://127.0.0.1:3000'"), `${p}: 须代理 /uploads 到本地后端`);
 }
-assert.ok(read('mock/index.ts').includes("'/api/v1'"), 'Mock 须接管 /api/v1');
 assert.ok(read('apps/web/src/views/VoteListView.vue').includes('SVIP'), '前台须有投票列表页');
 assert.ok(read('apps/web/src/layouts/WebLayout.vue').includes("session.can('vote:cast')"), '前台导航须按能力显示投票入口');
 
@@ -401,7 +403,6 @@ for (const p of [
   'apps/server/src/seeds/001_seed.sql',
   'packages/shared/src/labels.ts',
   'packages/shared/src/roles.ts',
-  'mock/data.ts', 'mock/index.ts',
   'deploy/ensure-admin.sh', 'deploy/add-admin-role.sh',
 ]) {
   assert.ok(!/超级管理员|超管/.test(read(p)), `${p}: 界面与脚本不得出现超管字样`);
@@ -681,7 +682,6 @@ assert.ok(epSrc.includes('voteOpen'), 'shared 端点须补投票开放');
 assert.ok(read('packages/shared/src/api/client.ts').includes('ENDPOINTS.admin.voteOpen(id)'), '客户端须有开放投票方法');
 assert.ok(read('apps/admin/src/views/VotesView.vue').includes('开放投票'), '后台投票列表须有开放按钮');
 assert.ok(read('apps/server/src/modules/votes.module.ts').includes("status = 'OPEN'"), '服务端开放须把草稿置为 OPEN');
-assert.ok(read('mock/index.ts').includes('/open$/.test(path)'), 'mock 须镜像投票开放端点');
 
 // P1-17：biz_type 标签单一来源
 assert.ok(!read('apps/admin/src/utils/labels.ts').includes('BIZ_TYPE'), '后台不得再维护本地 biz_type 字典');
@@ -745,12 +745,10 @@ assert.ok(read('apps/admin/src/utils/poster.ts').includes('BREAK_TOKENS'), '海�
 assert.ok(read('apps/admin/src/utils/poster.ts').includes('TITLE_SIZES'), '海报标题字号须可自动下探以容纳完整词组');
 assert.ok(read('apps/admin/src/views/EventsView.vue').includes('exportEventPoster'), '场次列表须接入导出海报');
 assert.ok(read('apps/admin/src/views/EventsView.vue').includes('海报二维码'), '后台须提供固定二维码配置入口');
-assert.ok(read('mock/index.ts').includes('/admin/settings/poster'), 'mock 须镜像海报配置端点');
 assert.ok(read('apps/admin/src/utils/poster.ts').includes('site-qr.png'), '海报须叠加内置网站二维码');
 assert.ok(read('apps/server/src/modules/settings.ts').includes('mountPublicSettings'), '服务端须提供公开设置路由');
 assert.ok(read('packages/shared/src/api/endpoints.ts').includes('/settings/public'), 'shared 端点须含公开设置');
 assert.ok(read('packages/shared/src/types/domain.ts').includes('serviceQrUrl'), '公开设置 DTO 须含客服二维码');
-assert.ok(read('mock/index.ts').includes("path === '/settings/public'"), 'mock 须镜像公开设置端点');
 assert.ok(read('apps/web/src/views/EventDetailView.vue').includes('api.settings.public'), '报名页须拉取客服二维码');
 assert.ok(read('apps/web/src/views/EventDetailView.vue').includes('serviceQrUrl'), '报名页须展示客服二维码');
 assert.ok(read('packages/shared/src/schemas/settings.ts').includes('siteQrUrl'), '海报配置须支持网站二维码');
@@ -819,8 +817,6 @@ assert.ok(votesViewSrc.includes('c.totalVotes'), '列表须展示总票数');
 assert.ok(votesViewSrc.includes('live.lastVotedAt'), '实时面板须展示最近投票时间');
 assert.ok(votesViewSrc.includes('voters'), '实时面板须展示投票人明细');
 assert.ok(read('packages/shared/src/schemas/vote.ts').includes('id: idSchema.optional()'), '投票方案输入须允许带 id 走更新');
-assert.ok(read('mock/index.ts').includes('/live$'), 'mock 须镜像实时投票端点');
-assert.ok(read('mock/index.ts').includes('票，不能删除'), 'mock 须镜像有票方案不可删规则');
 
 /* ---------- 第 26 组：海报左上角标题可配置（留空回退现有默认文案） ---------- */
 const posterSettingsSchema = read('packages/shared/src/schemas/settings.ts');
@@ -839,7 +835,6 @@ assert.ok(posterSrc.includes('brandTitle: string | null = null'), '导出函数�
 assert.ok(eventsView.includes('brandTitleDraft'), '后台须提供标题输入');
 assert.ok(eventsView.includes('DEFAULT_BRAND_TITLE'), '后台须提示默认标题');
 assert.ok(eventsView.includes('siteQrUrl: siteQrUrl.value'), '导出须传入网站二维码');
-assert.ok(read('mock/index.ts').includes('brandTitle: POSTER_SETTINGS.brandTitle'), 'mock 须镜像标题配置');
 assert.ok(S.posterSettingsUpdateSchema.safeParse({ qrUrl: null, brandTitle: '我的摄影会' }).success, '合法标题须通过校验');
 assert.ok(!S.posterSettingsUpdateSchema.safeParse({ qrUrl: null, brandTitle: '猫' }).success, '单字标题须被拒绝');
 assert.ok(S.posterSettingsUpdateSchema.parse({ qrUrl: null, brandTitle: '' }).brandTitle === null, '空标题须归一为默认');
@@ -1027,10 +1022,6 @@ assert.ok(adminCouponsView.includes('生成') || adminCouponsView.includes('发�
 assert.ok(adminCouponsView.includes('DISCOUNT') && adminCouponsView.includes('AMOUNT'), '后台须支持折扣券与立减券');
 assert.ok(read('apps/admin/src/router/index.ts').includes("path: 'coupons'"), '后台须有优惠券路由');
 assert.ok(read('apps/admin/src/views/RegistrationsView.vue').includes('originalFeeCent'), '后台报名列表须展示原价与折扣');
-assert.ok(read('mock/index.ts').includes("path === '/me/coupons'"), 'mock 须镜像我的优惠券');
-assert.ok(read('mock/index.ts').includes("path === '/admin/coupons'"), 'mock 须镜像后台优惠券接口');
-assert.ok(read('mock/index.ts').includes('allowCoupon === false'), 'mock 报名须校验场次券开关');
-assert.ok(read('mock/data.ts').includes('allowCoupon: true'), 'mock 场次须带券开关');
 
 // ---- 30) 积分化与协议同意留痕 ----
 // 1 积分 = 1 元；账本仍按分存储，展示换算不得丢精度
@@ -1063,8 +1054,6 @@ assert.ok(read('apps/web/src/layouts/WebLayout.vue').includes('湘ICP备20260121
 assert.ok(read('apps/web/index.html').includes('noindex'), '前台须禁止搜索引擎收录');
 assert.ok(read('apps/web/public/robots.txt').includes('Disallow: /'), 'robots 须全站禁止收录');
 assert.ok(read('apps/admin/src/utils/labels.ts').includes("BALANCE_ADJUST: '积分调账'"), '后台审计文案须改为积分');
-assert.ok(read('mock/index.ts').includes("path === '/me/consents'"), 'mock 须镜像同意接口');
-assert.ok(read('mock/index.ts').includes("body.agreed !== true"), 'mock 注册须校验同意勾选');
 
 /* ---------- 第 31 组：注册入口隐藏、未登录导航、退款场次回填、权限日志对象 ---------- */
 const loginSrc = read('apps/web/src/views/LoginView.vue');
@@ -1154,8 +1143,6 @@ assert.ok(read('apps/admin/src/views/FinanceView.vue').includes("route.query.tab
 assert.ok(read('apps/admin/src/views/EventsView.vue').includes('>报名名单<'), '场次行操作须写明「报名名单」');
 assert.ok(read('apps/admin/src/views/GovernanceView.vue').includes("label: '报名记录'"), '脱敏导出须用中文对象名');
 
-assert.ok(read('mock/index.ts').includes("path === '/admin/registrations/lookup'"), 'mock 须镜像微信号校验');
-assert.ok(read('mock/index.ts').includes("path === '/admin/registrations' && method === 'POST'"), 'mock 须镜像手动录入');
 
 /* ---------- 第 33 组：后台整体优化（审计筛选 / 操作人回填 / 表格折行） ---------- */
 const auditQueryOk = S.auditLogQuerySchema.safeParse({ action: 'USER_PASSWORD_RESET', keyword: 'admin' });
@@ -1168,7 +1155,6 @@ assert.ok(read('packages/shared/src/types/domain.ts').includes('actorWechatId: s
 assert.ok(adminModuleSrc.includes('u.wechat_id AS actor_wechat_id'), '审计 / 权限日志须 join 出操作人微信号');
 assert.ok(adminModuleSrc.includes('LEFT JOIN users t ON t.id = p.target_user_id'), '权限日志须 join 出对象微信号');
 assert.ok(adminModuleSrc.includes('auditLogQuerySchema'), '两条日志路由须使用扩展后的查询 schema');
-assert.ok(read('mock/index.ts').includes('actorWechatId'), 'mock 日志须回填操作人微信号');
 
 const adminCss = read('apps/admin/src/style.css');
 assert.ok(adminCss.includes('.clamp-1') && adminCss.includes('.clamp-2'),
@@ -1206,7 +1192,6 @@ assert.ok(
   '选人选项端点须放宽给财务（调账选人），否则财务下拉列表为空',
 );
 assert.ok(regModuleSrc.includes('session_capacity_used'), '报名列表须回填时段容量，供余位/已满展示');
-assert.ok(read('mock/index.ts').includes("path === '/admin/registrations/users'"), 'mock 须镜像选人选项端点');
 assert.ok(read('packages/shared/src/api/client.ts').includes('userOptions'), 'client 须提供选人选项方法');
 
 /* ---------- 第 35 组：赠送积分（赠金）——单一余额 + BONUS 标记 ---------- */
@@ -1263,12 +1248,6 @@ assert.ok(read('apps/admin/src/views/CockpitView.vue').includes('bonusGrantedTot
 const pointsView35 = read('apps/web/src/views/PointsView.vue');
 assert.ok(pointsView35.includes('bonusGrantedCent') && pointsView35.includes('累计赠送'), '积分明细页须展示累计赠送');
 
-// Mock 须镜像赠送：账户派生值、BONUS 流水、录入与导入列
-const mockIndex35 = read('mock/index.ts');
-assert.ok(mockIndex35.includes('bonusGrantedCent') && mockIndex35.includes("bizType: 'BONUS'"), 'mock 须镜像累计赠送与 BONUS 流水');
-assert.ok(mockIndex35.includes('bonusYuan'), 'mock 录入用户须接受赠送');
-assert.ok(mockIndex35.includes('赠送积分'), 'mock 导入模板/预览须含赠送积分列');
-assert.ok(read('mock/data.ts').includes('bonusCent'), 'mock 账户/导入演示数据须含赠送');
 
 /* ---------- 第 36 组：报名来源（线上/线下）+ 退款渠道按支付方式而非会员等级 ---------- */
 // 契约：报名来源枚举与标签；退款单带出支付状态，用于区分「积分回充 / 线下退款」
@@ -1311,12 +1290,6 @@ assert.ok(finView36.includes("order.paymentStatus === 'NOT_REQUIRED'") && !finVi
 assert.ok(finView36.includes('refundChannel') && finView36.includes('积分回充') && finView36.includes('线下退款'), '退款列表须标识退款方式（积分回充/线下退款）');
 assert.ok(finView36.includes('已通过，请线下退款'), '线下支付退款通过后的 notify 不得宣称回充积分');
 
-// Mock 镜像：报名来源、退款支付状态、线上/录入两条创建路径
-const mockData36 = read('mock/data.ts');
-assert.ok(mockData36.includes("source: 'MANUAL'") && mockData36.includes("source: 'ONLINE'"), 'mock 报名须含线上/线下来源');
-assert.ok(mockData36.includes("paymentStatus: 'UNPAID'") && mockData36.includes("paymentStatus: 'NOT_REQUIRED'"), 'mock 退款须含线下/积分两种支付状态');
-const mockIndex36 = read('mock/index.ts');
-assert.ok(mockIndex36.includes("source: 'MANUAL' as const") && mockIndex36.includes("source: 'ONLINE' as const"), 'mock 手动录入写 MANUAL、线上报名写 ONLINE');
 
 /* ---------- 第 37 组：点1 投票页移动端图片完整显示 + 点击放大灯箱 ---------- */
 const voteViewSrc = read('apps/web/src/views/VoteView.vue');
@@ -1366,8 +1339,6 @@ assert.ok(eventsView38.includes('仅 SVIP') && eventsView38.includes('VIP 及以
 const detailView38 = read('apps/web/src/views/EventDetailView.vue');
 assert.ok(detailView38.includes('gateBlocked') && detailView38.includes('BIZ_CODES.REGISTRATION_LEVEL_GATE'), '前台详情须按门槛业务码显示拦截');
 assert.ok(detailView38.includes('本场登记尚未开放到你的会员等级'), '前台须有门槛提示文案');
-const mockIndex38 = read('mock/index.ts');
-assert.ok(mockIndex38.includes('registerGateReason') && mockIndex38.includes('BIZ_CODES.REGISTRATION_LEVEL_GATE'), 'mock 须镜像报名门槛');
 
 /* ---------- 第 39 组：点3 模特身高/三围录入 + 仅会员可见 + 报名/投票双页弹窗 ---------- */
 assert.ok(modelSchemaSrc.includes('heightCm') && modelSchemaSrc.includes('measurements'), '模特 schema 须含身高与三围');
@@ -1393,9 +1364,6 @@ assert.ok(!dialog39.includes('身高、三围等详细资料仅会员可见'), '
 assert.ok(dialog39.includes('z-[150]'), '弹窗层级须低于灯箱 z-200');
 assert.ok(detailView38.includes('ModelInfoDialog') && detailView38.includes('查看资料'), '报名详情页须能查看模特资料');
 assert.ok(voteViewSrc.includes('ModelInfoDialog') && voteViewSrc.includes('campaign.value?.model'), '投票页须带出直接关联的模特资料（点C）');
-const mockIndex39 = read('mock/index.ts');
-assert.ok(mockIndex39.includes('publicEventOf') && mockIndex39.includes('heightCm: null, measurements: null'), 'mock 须对非会员置空身高/三围');
-assert.ok(read('mock/data.ts').includes('measurements'), 'mock 模特演示数据须含三围');
 
 /* ---------- 第 40 组：点4 场景库（一个场地多个场景）+ 场次下拉自动带出、保留自由文本 ---------- */
 assert.ok(S.sceneUpsertSchema.safeParse({ venue: '如懿映画', name: '办公室景', address: '上海市徐汇区', photoUrls: ['/posters/a.jpg'], capacity: 8 }).success, '场景录入应接受场地/名称/地址/照片/容量');
@@ -1433,10 +1401,6 @@ assert.ok(eventsView38.includes('form.venue = s.venue') && eventsView38.includes
 assert.ok(eventsView38.includes('optgroup') && eventsView38.includes('sceneGroups'), '场次场景下拉须按场地分组');
 assert.ok(read('packages/shared/src/api/client.ts').includes('scenes:'), 'client 须提供场景方法');
 assert.ok(read('packages/shared/src/api/endpoints.ts').includes('scenes'), '须声明场景端点');
-const mockIndex40 = read('mock/index.ts');
-assert.ok(mockIndex40.includes("'/admin/scenes/options'") && mockIndex40.includes('MOCK_SCENES'), 'mock 须镜像场景库');
-assert.ok(mockIndex40.includes("venue: String(body.venue ?? '默认场地')"), 'mock 新建场景须带所属场地');
-assert.ok(read('mock/data.ts').includes('export const SCENES') && read('mock/data.ts').includes("venue: '如懿映画'"), 'mock 须有按场地分组的场景演示数据');
 
 /* ---------- 第 41 组：点5 会话延长 access 8h / refresh 30d + 无操作到期提示 + 主动续期 ---------- */
 assert.equal(S.ACCESS_TOKEN_TTL_SECONDS, 8 * 3600, 'access 时效须为 8 小时');
@@ -1531,10 +1495,6 @@ assert.ok(!voteView42.includes('实时') && !voteView42.includes('每 10 秒自�
 assert.ok(voteView42.includes('@click="refreshResult"'), '须保留手动「刷新」按钮');
 assert.ok(/cast[\s\S]*?await refreshResult\(\)/.test(voteView42), '投票成功后须立即刷新票数');
 assert.ok(voteView42.includes('不公开投票人'), '须保留不公开投票人说明');
-// mock 镜像：草稿拦截 + 投票进程内记录（一人一票可改，票数聚合可见）
-const mock42 = read('mock/index.ts');
-assert.ok(mock42.includes("c.status === 'DRAFT'") && mock42.includes('投票尚未开放'), 'mock 结果接口须镜像草稿拦截');
-assert.ok(mock42.includes('VOTE_VOTERS[c.id]') && mock42.includes('list.findIndex((v) => v.userId === acc!.id)'), 'mock 投票须进程内记录且一人一票可改');
 
 /* ---------- 第 43 组：点C 投票直接关联模特 + 点D 全系统去除诱导开通会员 ---------- */
 // 点C：迁移 022 给 vote_campaigns 加可空 model_id + 索引，附回滚（先摘索引再删字段）
@@ -1570,13 +1530,6 @@ const voteView43 = read('apps/web/src/views/VoteView.vue');
 assert.ok(voteView43.includes('const voteModel = computed(() => campaign.value?.model ?? null)'), '投票页模特须取自 campaign.model');
 assert.ok(voteView43.includes('v-if="voteModel"') && voteView43.includes(':model="voteModel"'), '模特入口与弹窗须绑定 voteModel');
 assert.ok(!voteView43.includes('eventModel') && !voteView43.includes('api.events.detail'), '不得再靠 eventId 间接取模特');
-// mock 镜像：campaign 带 model（前台按会员 gating，后台恒全量），create/patch 支持 modelId
-const mock43 = read('mock/index.ts');
-assert.ok(mock43.includes('function voteModelOf(') && mock43.includes('isMemberAcc(acc)'), 'mock 须按会员 gating 组装投票模特');
-assert.ok(mock43.includes('model: voteModelOf(c, true)'), 'mock 后台投票须带全量模特');
-assert.ok(mock43.includes('if (body.modelId !== undefined) c.modelId = body.modelId'), 'mock 修改投票须支持 modelId');
-const mockData43 = read('mock/data.ts');
-assert.ok(mockData43.includes("modelId: '1'") && mockData43.includes('modelId: null as string | null'), 'mock 种子须演示关联模特与不关联两种投票');
 // 点D：无权限直接隐藏，全系统不得诱导开通会员
 const modelDialog43 = read('apps/web/src/components/ModelInfoDialog.vue');
 assert.ok(!modelDialog43.includes('开通 VIP / SVIP 会员后即可查看') && !modelDialog43.includes('可联系客服了解开通方式'), '模特弹窗不得再有开通诱导文案');
@@ -1647,8 +1600,6 @@ assert.ok(eventsView46.includes('<ImageUploader v-model="form.posters" :max="1" 
 assert.ok(eventsView46.includes('该模特还没有照片'), '模特无照片时须给出中性提示，不落回上传');
 assert.ok(eventsView46.includes('posterUrls: f.posters.slice(0, 1)') && eventsView46.includes('coverUrl: f.posters[0] ?? null'), '保存时模特图仅 1 张，首张即封面');
 assert.ok(eventsView46.includes('].slice(0, 1)'), '编辑回填时旧多图只取首张，避免单张语义被破坏');
-const mockData46 = read('mock/data.ts');
-assert.ok(/photoUrls: \['\/posters\/poster-catspaw\.jpg', '\/posters\/poster-housekeeping\.jpg'\]/.test(mockData46), 'Mock 模特须有多张照片可选');
 const eventSchema46 = read('packages/shared/src/schemas/event.ts');
 assert.ok(eventSchema46.includes('posterUrls: z.array(z.string().trim().max(512)).max(9)'), '不变更 posterUrls 契约（仍为数组，仅前端限制 1 张）');
 
@@ -1798,8 +1749,6 @@ assert.ok(
   balanceAdjustSrc.includes('该用户不是有效会员，无法调整积分'),
   '非会员调账仍须拒绝，且文案要说明原因',
 );
-assert.ok(read('mock/index.ts').includes('/participants$'),
-  'mock 须镜像同场名单端点');
 
 // ---------- 时段级回避名单（SVIP 择邻） ----------
 // 语义：某个时段不接受某人报名；不是全局黑名单，换时段仍可报名
@@ -1842,7 +1791,6 @@ assert.ok(
   read('apps/admin/src/views/RegistrationsView.vue').includes('回避名单'),
   '后台须有回避名单管理入口',
 );
-assert.ok(read('mock/index.ts').includes('MOCK_AVOID_RULES'), 'mock 须镜像回避名单');
 
 // ---------- 代拍：独立于时段的报名项 ----------
 const proxyMigration = read('apps/server/src/migrations/027_proxy_shoot_session.sql');
@@ -1893,7 +1841,6 @@ assert.ok(
   read('apps/server/src/modules/balance.module.ts').includes("kind <> 'PROXY' AND capacity_used < capacity"),
   '退款驳回回补名额时须跳过代拍',
 );
-assert.ok(read('mock/data.ts').includes("kind: 'PROXY'"), 'mock 须镜像代拍行');
 
 /* ---------- 第 50 组：双模特各自照片与服装（不区分主副） ---------- */
 // 数据模型：按「场次 × 模特」存服装与照片，而不是整场一份
@@ -2051,13 +1998,6 @@ for (const [file, needles] of [
   assert.ok(src.includes("from '../utils/labels'"), `${file} 须从 utils/labels 引入 personLabel`);
 }
 
-// Mock 层：dev:admin:mock 下也要能看到昵称，否则本地联调重现不了线上问题
-const nickMockSrc = read('mock/index.ts');
-assert.ok(nickMockSrc.includes('createdByNickname') && nickMockSrc.includes('usedByNickname'),
-  'Mock 邀请码须带生成人与使用人昵称');
-assert.ok(nickMockSrc.includes('actorNickname') && nickMockSrc.includes('targetNickname'),
-  'Mock 审计与权限日志须带操作人昵称');
-assert.ok(nickMockSrc.includes('accountNickname'), 'Mock 积分流水须带账户昵称');
 
 /*
  * 昵称必显（第二批）：审计日志的「对象」列、会员管理列序、导入凭证与失败明细、
@@ -2169,10 +2109,6 @@ assert.ok(adminRegs54.includes("r.status === 'PENDING_PAYMENT'") && adminRegs54.
   '后台报名管理须支持待支付：可取消、确认收款按钮文案为「确认收款」');
 assert.ok(adminRegs54.includes('不产生退款单'),
   '后台取消待支付单的确认文案须说明不产生退款单');
-// mock 与真实后端同口径
-const mockSrc54 = read('mock/index.ts');
-assert.ok(mockSrc54.includes("'PENDING_PAYMENT'") && mockSrc54.includes('confirm-payment'),
-  'mock 须同步待支付流程（报名落待支付 + 单条确认收款路由）');
 
 /* ---------- 第 56 组：已取消报名不得再收款 + 非会员取消提示联系客服 ---------- */
 // 已取消/已退款的报名 payment_status 可能仍是 UNPAID，只查收款标记会把「确认收款」按钮露给死单
@@ -2180,8 +2116,6 @@ assert.ok(regSrc54.includes("row.status !== 'PENDING_PAYMENT' && row.status !== 
   '确认收款（单条+批量）须拒绝已取消/已退款的报名');
 assert.ok(adminRegs54.includes("r.paymentStatus === 'UNPAID' && (r.status === 'PENDING_PAYMENT' || r.status === 'CONFIRMED')"),
   '后台确认收款按钮只对有效状态（待支付/已确认）展示');
-assert.ok(mockSrc54.includes('不能再确认收款'),
-  'mock 确认收款须同口径拒绝已取消/已退款报名');
 // 非会员线下付款：取消提示不能提「退回积分」，要引导联系客服
 assert.ok(webMine54.includes("const offline = r.paymentStatus !== 'NOT_REQUIRED'") && webMine54.includes('请联系客服处理退款'),
   '非会员取消登记的确认框与成功提示须引导联系客服退款，不提退回积分');
@@ -2194,9 +2128,6 @@ assert.ok(evSrc55.includes("CASE WHEN status = 'REGISTRATION_OPEN' AND registrat
   '近期列表须报名中优先排序，避免已截止场次把可报名场次挤到第二页');
 assert.ok(evSrc55.includes("scope === 'past' && !identity"),
   '游客请求历史场次须返回空页（不暴露历史内容）');
-const mockSrc55 = read('mock/index.ts');
-assert.ok(mockSrc55.includes("scope === 'past' && !acc") && mockSrc55.includes('Number(isOpen(b)) - Number(isOpen(a))'),
-  'mock 须与后端同口径：游客 past 空态 + 报名中优先排序');
 const webCard55 = read('apps/web/src/components/EventCard.vue');
 assert.ok(webCard55.includes('session.user ? myPrice : fullPrice') && webCard55.includes('session.user && !session.isMember'),
   '场次卡片各档价格游客可见，但结算提示只对登录用户展示');
@@ -2550,15 +2481,8 @@ assert.ok(admin62.includes('改时段') && admin62.includes('api.admin.registrat
 assert.ok(admin62.includes('容量与状态仍会拦截'),
   '后台 force 开关须写明边界：运营要知道它不是万能放行');
 
-// mock：与真实端同一套判断顺序
-const mock62 = read('mock/index.ts');
-assert.ok(mock62.includes('function mockSessionSwitchCheck(') && mock62.includes('function mockApplySessionSwitch('),
-  'mock 须同步改时段：本地演示时这条链路不能是空的');
-assert.ok(mock62.includes('sessionSwitchCount: Number('),
-  'mock 也要累加改期次数，否则本地试不出自助上限');
 
 /* ---------- 第 63 组：登录页「记住账号密码」 ---------- */
-// 内存版存储：直接测过期 / 损坏 / 手改 / 存储被禁四条分支，不用 mock 全局对象
 const mkStore63 = () => {
   const map = new Map();
   return {
@@ -2722,11 +2646,6 @@ assert.ok(dash64.includes("e.displayStatus !== 'FINISHED'"),
   '「近期场次」须按 displayStatus 排除已结束，否则办完的场次会一直留在首页');
 assert.ok(read('apps/admin/src/views/DashboardView.vue').includes("e.displayStatus === 'REGISTRATION_OPEN'"),
   '驾驶舱「N 个报名中」须按推导状态计数，否则报一个永远为 0 或虚高的数');
-// mock 与真实后端同口径：两边分支顺序不一致时演示环境会「看起来修好了」
-assert.ok(read('mock/data.ts').includes('export function mockDisplayStatusOf'), 'mock 须镜像推导规则');
-const mock64 = read('mock/index.ts');
-assert.ok(mock64.includes('displayStatus: mockDisplayStatusOf(e)'), 'mock 后台列表须回填 displayStatus');
-assert.ok(mock64.includes('!status || e.displayStatus === status'), 'mock 筛选须按推导状态，不能按手工 status');
 
 // ---------------- 65. 驾驶舱容量口径与下拉瘦身 ----------------
 /*
@@ -2990,29 +2909,6 @@ assert.ok(!/<img :src="url" alt="" class="h-full w-full object-cover" \/>/.test(
   }
 }
 
-// ---- 67.7 Mock 须镜像 KOL 接口，否则 dev:mock 下整个分区点不动 ----
-{
-  const mockKol = read('mock/index.ts');
-  for (const needle of [
-    "path === '/admin/kol/overview'",
-    '/admin/kol/brands/options',
-    '/admin/kol/profiles/model-options',
-    'kolSettledOf',
-    'splitCommission',
-    'admin:kol:sensitive',
-    'unsettledOnly',
-    '已进入结算批次',
-  ]) {
-    assert.ok(mockKol.includes(needle), `mock 须镜像 KOL 接口（缺 ${needle}）`);
-  }
-  // 结算批次的金额必须逐单求和，不能对总额重算比例
-  assert.ok(mockKol.includes('lines.reduce((s, o) => s + o.netCent, 0)'),
-    'mock 的批次应付也须逐单求和');
-  // 「是否已结算」是算出来的：作废批次后商单要回到可结算
-  assert.ok(mockKol.includes("s.status !== 'VOID'"), 'mock 的已结算判定须排除作废批次');
-  assert.ok(read('mock/data.ts').includes("wechatId: 'kolop_catpaw'"),
-    'mock 须有只含 KOL 权限的演示账号，才能验单边工作台');
-}
 
 /* ==================================================================
  * 第 68 组：KOL P2（概览图表 / 发布链接 / 结算凭证 / Excel 导入 / CSV 导出）
@@ -3107,24 +3003,8 @@ assert.ok(!/<img :src="url" alt="" class="h-full w-full object-cover" \/>/.test(
   assert.ok(settle68.includes('ImageUploader'), '凭证上传须复用图片上传组件');
   assert.ok(settle68.includes('exportCsv'), '结算页须有导出入口');
 
-  // 68.6 mock 镜像
-  const mock68 = read('mock/index.ts');
-  for (const needle of [
-    '/admin/kol/orders/import/preview',
-    '/admin/kol/orders/import/commit',
-    'orderLinks',
-    'settleVouchers',
-    '/admin/kol/exports',
-    'voucherUrls',
-    'publishLinkCount',
-  ]) {
-    assert.ok(mock68.includes(needle), `mock 须镜像 ${needle}`);
-  }
-  // 平台代码必须是真实枚举值：mock 里写 'XHS' 这类缩写会让下拉选中项退化成英文代码
-  assert.ok(!mock68.includes("'XHS'"), "mock 不得使用 'XHS' 这类非枚举平台代码");
-  assert.ok(mock68.includes("'XIAOHONGSHU'"), 'mock 的平台须用 XIAOHONGSHU');
-
-  // 68.7 契约层把平台收成封闭枚举（否则 小红书 / XHS / xiaohongshu 三种写法会并存）
+  // 68.6 平台代码必须是真实枚举值（否则 小红书 / XHS / xiaohongshu 三种写法会并存）
+  // 68.7 契约层把平台收成封闭枚举
   const kolSchema68 = read('packages/shared/src/schemas/kol.ts');
   assert.ok(kolSchema68.includes('z.enum(KOL_PLATFORMS'), '商单与链接的平台须用 z.enum(KOL_PLATFORMS) 收口');
   // 达人社交账号的 platform 允许自由字符串（模特库带入的数据不一定是这几个平台），
@@ -3228,8 +3108,6 @@ assert.ok(!/<img :src="url" alt="" class="h-full w-full object-cover" \/>/.test(
   const mig64 = read('apps/server/src/migrations/036_kol_profile_photos.sql');
   assert.ok(/ALTER TABLE kol_profiles[\s\S]{0,80}?ADD COLUMN photo_urls JSON/.test(mig64),
     '迁移 036 须给 kol_profiles 加 photo_urls');
-  const mock64 = read('mock/index.ts');
-  assert.ok(mock64.includes('photoUrls'), 'mock 也要下发 photoUrls，否则演示模式看不到照片');
 }
 
 // ---- 70) 模卡模板：左右两栏 / 横版信息在左 / 自定义模板 / 品牌弹窗 ----
@@ -3377,4 +3255,117 @@ assert.ok(!/<img :src="url" alt="" class="h-full w-full object-cover" \/>/.test(
     '账号密码与数据卷不一致时要给出可执行的修法，而不是只报错');
 }
 
-console.log(`VERIFY_OK: 71 组断言通过（换机迁移手册与脚本/角色边界/导入/Mock/三块图区/模特独立建档/时段冲突/枚举对齐/邀请码/多名额/手机号移除/会员授予/图片上传/乱码修复/图片诊断/编辑弹窗回填/调账一步化/重置密码/3001修复/改密与强制改密/退款资金链与协议与限流/投票开放与状态回填/投票解耦与流水与报名展示/海报导出与二维码配置/网站与客服二维码/海报标题配置/前台双 Tab 与截止只读/优惠券/积分化与协议同意/注册隐藏与退款场次与权限日志/手动录入与后台易用性/后台整体优化/下拉选人与默认值与时段名额与导出/赠送积分/报名来源与退款渠道/投票图片灯箱/人工报名门槛/模特身高三围会员可见/场景库/会话延长与无操作提示/列表行内门槛与客户端票数手动刷新/投票直接关联模特与全系统去会员诱导/投票结果缩略图与名额名单弹窗/后台自助改密/场次模特照片取自模特库/海报设计器与版式持久化/双模特各自照片与服装/部署打包路径/工程化与真分页/昵称必显/幂等重放与冲突详情透传/普通用户待支付流程/近期排序与游客信息隐藏/取消后收款拦截与线下退款提示/每场人数比/海报多配色与设计器工作台/场次高度自适应与溢出修复/文字排版与效果与锁定及三栏布局/后台取消不受取消窗口限制/同场次内更换时间段/记住账号密码/已结束场次展示状态/驾驶舱代拍容量与下拉瘦身/后台列表图片可放大/KOL商务分区/KOL图表与链接与凭证与导入导出/模卡与海报尺寸与达人照片墙；DDL ${tables.length} 表 / 种子 ${seedTables.length} 表一致；双端能力名对齐`);
+// ---------------------------------------------------------------------------
+// 72. KOL 工作区扩展（商单模板 / 沟通记录 / 付费推广 / 品牌回款 / 待办与日程 / 资产库 / 数据统计）
+//   这七块借鉴的是 KOLFlow 的产品形态，但表结构按本项目的资金口径重做：
+//   · 回款不单独建表（一张商单就是一笔应收），只加列
+//   · 回款（品牌→公司）与结算（公司→达人）正交，谁都不能由商单状态反推
+//   · 沟通记录只能追加，不能编辑 —— 能改就没有证明力
+// ---------------------------------------------------------------------------
+{
+  // 72.1 契约层
+  const kolTypes72 = read('packages/shared/src/types/kol.ts');
+  for (const t of ['KolOrderTemplateDto', 'KolOrderCommentDto', 'KolPaidPromotionDto', 'KolReceiptDto',
+    'KolTodoDto', 'KolCalendarEventDto', 'KolAssetDto', 'KolAnalyticsDto']) {
+    assert.ok(kolTypes72.includes(`export interface ${t}`), `契约层缺 ${t}`);
+  }
+  assert.ok(kolTypes72.includes('outstandingCent'), '回款 DTO 必须给出「未收」金额，否则前端要自己减');
+  assert.ok(kolTypes72.includes("kind: 'ACCEPT' | 'SUBMIT' | 'TODO'"),
+    '日历要能区分接单 / 交稿 / 待办三种来源');
+
+  const enums72 = read('packages/shared/src/enums.ts');
+  assert.ok(enums72.includes("'PENDING', 'PARTIAL', 'RECEIVED', 'WAIVED'"),
+    '回款状态须含部分回款与免收（真实生意里两样都常见）');
+  assert.ok(enums72.includes("KOL_TODO_PRIORITIES = ['HIGH', 'MEDIUM', 'LOW']"), '待办优先级');
+  assert.ok(enums72.includes("KOL_ASSET_SALE_STATUSES = ['KEEP', 'SOLD']"), '资产保留/已售');
+
+  const labels72 = read('packages/shared/src/labels.ts');
+  assert.ok(labels72.includes('kolReceiptStatusLabel') && labels72.includes('kolTodoPriorityLabel')
+    && labels72.includes('kolAssetSaleLabel'), '三张上下文标签表都要有取值函数');
+
+  // 72.2 schema 的关键约束
+  const schemas72 = read('packages/shared/src/schemas/kol.ts');
+  assert.ok(schemas72.includes('kolReceiptSettleSchema') && schemas72.includes('部分回款'),
+    '部分回款必须给金额，否则落库后分不清是 0 还是没填');
+  assert.ok(schemas72.includes('kolAssetUpdateSchema'),
+    '资产局部更新要有独立 schema：partial() 对带 superRefine 的 ZodEffects 无效');
+  assert.ok(!/completed: z\.coerce\.boolean\(\)/.test(schemas72),
+    '待办完成筛选不能用 z.coerce.boolean()（?completed=false 会被当成 true）');
+  assert.ok(/SOLD[\s\S]{0,200}?soldAmountCent/.test(schemas72), '已售必须给卖出价，否则收益算不出');
+
+  // 72.3 迁移 037
+  const mig72 = read('apps/server/src/migrations/037_kol_workspace_expansion.sql');
+  for (const t of ['kol_order_templates', 'kol_order_comments', 'kol_paid_promotions', 'kol_todos', 'kol_assets']) {
+    assert.ok(mig72.includes(`CREATE TABLE IF NOT EXISTS ${t}`), `迁移 037 缺表 ${t}`);
+  }
+  assert.ok(/ALTER TABLE kol_orders[\s\S]{0,120}?receipt_status/.test(mig72),
+    '回款做成 kol_orders 的列，不单开账单表');
+  assert.ok(mig72.includes('PARTIAL') && mig72.includes('WAIVED'), '回款枚举要落在 DDL 上');
+  assert.ok(!mig72.includes('REFERENCES '), '沿用项目约定：不建外键，靠应用层与索引');
+
+  // 72.4 服务端
+  const extra72 = read('apps/server/src/modules/kol-extra.module.ts');
+  for (const route of ['/order-templates', '/comments', '/promotions', '/receipts', '/todos', '/calendar',
+    '/assets', '/analytics']) {
+    assert.ok(extra72.includes(route), `KOL 扩展缺路由 ${route}`);
+  }
+  assert.ok(/admin\.patch\(\s*'\/receipts\/:orderId'/.test(extra72),
+    '回款登记是同一张单的幂等更新，用 PATCH');
+  assert.ok(!/SET[\s\S]{0,40}status = 'COMPLETED'[\s\S]{0,80}receipt/.test(extra72),
+    '登记回款绝不能顺手改商单状态');
+  assert.ok(extra72.includes('回款金额不能超过应收金额'), '超额回款要显式拒绝');
+  assert.ok(extra72.includes('COALESCE(accept_date'),
+    '统计的归月口径要与概览一致：先看接单日，没有才用创建日');
+
+  const modIndex72 = read('apps/server/src/modules/index.ts');
+  assert.ok(modIndex72.includes('mountKolExtra'), 'mountKolExtra 必须注册，否则路由整组不生效');
+
+  // 72.6 已完成/已取消的商单内容必须锁死，只有「撤销完成」这一条回头路
+  const kolMod72 = read('apps/server/src/modules/kol.module.ts');
+  assert.ok(kolMod72.includes('已完成的商单内容已锁定'),
+    '已完成的商单不能还能随手改金额（服务端必须拦，不能只靠前端置灰）');
+  assert.ok(/if \(current\.status === 'COMPLETED'\)[\s\S]{0,200}?已完成的商单内容已锁定/.test(kolMod72),
+    'COMPLETED 的编辑拦截要放在 PATCH 里，位置在 settled 判断之前');
+  assert.ok(kolMod72.includes("b.action === 'REOPEN'") && kolMod72.includes('撤销完成需要管理员权限'),
+    '撤销完成要走单独分支并且只给能碰钱的角色');
+  assert.ok(kolMod72.includes('只有已完成的商单可以撤销完成'),
+    '撤销完成只对已完成的单生效，不能拿它绕过状态机');
+  assert.ok(kolMod72.includes('该商单已进入结算批次，请先在结算管理里作废批次'),
+    '进了结算批次的单不能撤销完成，否则批次金额会与商单对不上');
+  const actionSchema72 = read('packages/shared/src/schemas/kol.ts');
+  assert.ok(actionSchema72.includes("'DELIVER', 'COMPLETE', 'CANCEL', 'REOPEN'"),
+    '动作枚举要收 REOPEN，否则前端请求会被 1002 拦掉');
+
+  // 72.5 路由与页面：模板要能在「新建商单」里选，而不是只能从模板页跳过来
+  const router72 = read('apps/admin/src/router/index.ts');
+  for (const p of ["path: 'kol/analytics'", "path: 'kol/templates'", "path: 'kol/receipts'",
+    "path: 'kol/todos'", "path: 'kol/assets'"]) {
+    assert.ok(router72.includes(p), `路由缺 ${p}`);
+  }
+  const orders72 = read('apps/admin/src/views/kol/KolOrdersView.vue');
+  assert.ok(orders72.includes('pickTemplateId') && orders72.includes('orderTemplates.list'),
+    '新建商单弹窗要能直接选模板（之前只能从模板页带 query 跳过来）');
+  assert.ok(orders72.includes('onPickTemplate'), '选了模板要立刻预填');
+  assert.ok(orders72.includes('openDetail') && orders72.includes('comments.add('),
+    '商单详情要能追加沟通记录');
+  assert.ok(orders72.includes('promotions.add('), '商单详情要能记付费推广');
+  for (const f of ['KolTemplatesView.vue', 'KolReceiptsView.vue', 'KolTodosView.vue', 'KolAssetsView.vue',
+    'KolAnalyticsView.vue']) {
+    assert.ok(read(`apps/admin/src/views/kol/${f}`).length > 1000, `${f} 不能是空壳`);
+  }
+  assert.ok(read('apps/admin/src/views/kol/KolReceiptsView.vue').includes("admin:kol:settle"),
+    '回款登记只给管理员，运营看得到金额但不能落账');
+  assert.ok(read('apps/admin/src/views/kol/KolAnalyticsView.vue').includes('CkChart'),
+    '统计图必须复用驾驶舱的图表封装，样式才一致');
+  assert.ok(orders72.includes('canEditOf') && orders72.includes('editBlockedHint'),
+    '已完成/已取消的编辑按钮要真的置灰并给出原因');
+  assert.ok(/return o\.status === 'IN_PROGRESS' \|\| o\.status === 'DELIVERED';/.test(orders72),
+    '只有进行中与已交付可以编辑');
+  assert.ok(orders72.includes("act(row.raw as KolOrderDto, 'REOPEN')"),
+    '已完成的单要有「撤销完成」入口，否则填错了没有回头路');
+  assert.ok(orders72.includes('canSettle'), '撤销完成只给能碰钱的角色');
+}
+
+console.log(`VERIFY_OK: 72 组断言通过（换机迁移手册与脚本/角色边界/导入/三块图区/模特独立建档/时段冲突/枚举对齐/邀请码/多名额/手机号移除/会员授予/图片上传/乱码修复/图片诊断/编辑弹窗回填/调账一步化/重置密码/3001修复/改密与强制改密/退款资金链与协议与限流/投票开放与状态回填/投票解耦与流水与报名展示/海报导出与二维码配置/网站与客服二维码/海报标题配置/前台双 Tab 与截止只读/优惠券/积分化与协议同意/注册隐藏与退款场次与权限日志/手动录入与后台易用性/后台整体优化/下拉选人与默认值与时段名额与导出/赠送积分/报名来源与退款渠道/投票图片灯箱/人工报名门槛/模特身高三围会员可见/场景库/会话延长与无操作提示/列表行内门槛与客户端票数手动刷新/投票直接关联模特与全系统去会员诱导/投票结果缩略图与名额名单弹窗/后台自助改密/场次模特照片取自模特库/海报设计器与版式持久化/双模特各自照片与服装/部署打包路径/工程化与真分页/昵称必显/幂等重放与冲突详情透传/普通用户待支付流程/近期排序与游客信息隐藏/取消后收款拦截与线下退款提示/每场人数比/海报多配色与设计器工作台/场次高度自适应与溢出修复/文字排版与效果与锁定及三栏布局/后台取消不受取消窗口限制/同场次内更换时间段/记住账号密码/已结束场次展示状态/驾驶舱代拍容量与下拉瘦身/后台列表图片可放大/KOL商务分区/KOL图表与链接与凭证与导入导出/模卡与海报尺寸与达人照片墙/模卡设计器自定义版式/KOL模板与回款与待办与资产与统计；DDL ${tables.length} 表 / 种子 ${seedTables.length} 表一致；双端能力名对齐`);
+
+

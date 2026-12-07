@@ -15,6 +15,7 @@ import { mountConsents } from './consents.module';
 import { mountPosterSettings, mountPublicSettings } from './settings';
 import { mountSessionAvoidRules } from './avoid-rules.module';
 import { mountKol } from './kol.module';
+import { mountKolExtra } from './kol-extra.module';
 
 export function mountDomainRoutes(app: Express): void {
   mountMemberships(app);
@@ -33,4 +34,5 @@ export function mountDomainRoutes(app: Express): void {
   mountPublicSettings(app);
   mountSessionAvoidRules(app);
   mountKol(app);
+  mountKolExtra(app);
 }

@@ -28,12 +28,18 @@ import type { BackendRole, EventVisibility, MemberLevel, PaidLevel } from '@phot
 import type { CouponDto } from '@photo/shared';
 import type {
   KolBrandDto,
+  KolAssetDto,
+  KolOrderCommentDto,
   KolOrderDto,
+  KolOrderTemplateDto,
+  KolPaidPromotionDto,
   KolProfileDto,
   KolPublishLinkDto,
+  KolReceiptDto,
   KolSettlementDto,
   KolSettlementOrderDto,
   KolSocialLinkDto,
+  KolTodoDto,
 } from '@photo/shared';
 import { fromSqlDateTime } from '../utils/datetime';
 import { displayEventStatusOf } from './policy';
@@ -782,6 +788,200 @@ export function kolSettlementOrderDtoOf(r: KolSettlementOrderRow): KolSettlement
     commissionBps: Number(r.commission_bps ?? 0),
     commissionCent: Number(r.commission_amount_cent ?? 0),
     netCent: Number(r.net_amount_cent ?? 0),
+  };
+}
+
+/* ================= KOL 扩展（迁移 037） ================= */
+
+export interface KolOrderTemplateRow extends RowDataPacket {
+  id: unknown;
+  name: string;
+  title: string;
+  type: string;
+  platforms: unknown;
+  gross_amount_cent: unknown;
+  commission_bps: unknown;
+  deliverable: string | null;
+  product_name: string | null;
+  product_value_cent: unknown;
+  note: string | null;
+  created_at: string | Date | null;
+  updated_at: string | Date | null;
+}
+
+export function kolOrderTemplateDtoOf(r: KolOrderTemplateRow): KolOrderTemplateDto {
+  return {
+    id: String(r.id),
+    name: r.name,
+    title: r.title,
+    type: r.type as KolOrderTemplateDto['type'],
+    platforms: asTextArray(r.platforms) as KolOrderTemplateDto['platforms'],
+    grossCent: Number(r.gross_amount_cent ?? 0),
+    /** 必须保留 null：null 表示「沿用达人默认比例」，0 表示「不抽成」 */
+    commissionBps: r.commission_bps == null ? null : Number(r.commission_bps),
+    deliverable: r.deliverable ?? null,
+    productName: r.product_name ?? null,
+    productValueCent:
+      r.product_value_cent == null ? null : Number(r.product_value_cent),
+    note: r.note ?? null,
+    createdAt: iso(r.created_at),
+    updatedAt: iso(r.updated_at),
+  };
+}
+
+export interface KolOrderCommentRow extends RowDataPacket {
+  id: unknown;
+  order_id: unknown;
+  content: string;
+  author_id: unknown;
+  author_name: string | null;
+  created_at: string | Date | null;
+}
+
+export function kolOrderCommentDtoOf(r: KolOrderCommentRow): KolOrderCommentDto {
+  return {
+    id: String(r.id),
+    orderId: String(r.order_id),
+    content: r.content,
+    authorId: r.author_id == null ? null : String(r.author_id),
+    authorName: r.author_name ?? null,
+    createdAt: iso(r.created_at),
+  };
+}
+
+export interface KolPaidPromotionRow extends RowDataPacket {
+  id: unknown;
+  order_id: unknown;
+  platform: string;
+  amount_cent: unknown;
+  note: string | null;
+  created_at: string | Date | null;
+}
+
+export function kolPaidPromotionDtoOf(r: KolPaidPromotionRow): KolPaidPromotionDto {
+  return {
+    id: String(r.id),
+    orderId: String(r.order_id),
+    platform: r.platform as KolPaidPromotionDto['platform'],
+    amountCent: Number(r.amount_cent ?? 0),
+    note: r.note ?? null,
+    createdAt: iso(r.created_at),
+  };
+}
+
+export interface KolReceiptRow extends RowDataPacket {
+  order_id: unknown;
+  order_no: string;
+  title: string;
+  kol_id: unknown;
+  kol_nickname_snapshot: string;
+  brand_id: unknown;
+  brand_name_snapshot: string;
+  gross_amount_cent: unknown;
+  receipt_status: string;
+  received_amount_cent: unknown;
+  received_at: string | null;
+  received_method: string | null;
+  receipt_note: string | null;
+  accept_date: unknown;
+  submit_date: unknown;
+  settled: unknown;
+}
+
+export function kolReceiptDtoOf(r: KolReceiptRow): KolReceiptDto {
+  const grossCent = Number(r.gross_amount_cent ?? 0);
+  const receivedCent = Number(r.received_amount_cent ?? 0);
+  const status = r.receipt_status as KolReceiptDto['status'];
+  // 免收（WAIVED）等同于「不再等这笔钱」，未收金额算 0；
+  // 其余情况用 max(0, ...) 兜底，宁可显示 0 也不让报表出现负数。
+  const outstandingCent =
+    status === 'WAIVED' ? 0 : Math.max(0, grossCent - receivedCent);
+  return {
+    orderId: String(r.order_id),
+    orderNo: r.order_no,
+    title: r.title,
+    kolId: String(r.kol_id),
+    kolNickname: r.kol_nickname_snapshot,
+    brandId: String(r.brand_id),
+    brandName: r.brand_name_snapshot,
+    grossCent,
+    receivedCent,
+    outstandingCent,
+    status,
+    receivedAt: r.received_at ?? null,
+    receivedMethod: r.received_method ?? null,
+    receiptNote: r.receipt_note ?? null,
+    acceptDate: dateOnly(r.accept_date),
+    submitDate: dateOnly(r.submit_date),
+    settled: Boolean(Number(r.settled ?? 0)),
+  };
+}
+
+export interface KolTodoRow extends RowDataPacket {
+  id: unknown;
+  content: string;
+  priority: string;
+  category: string;
+  completed: unknown;
+  due_date: unknown;
+  order_id: unknown;
+  order_no: string | null;
+  brand_id: unknown;
+  brand_name: string | null;
+  note: string | null;
+  created_at: string | Date | null;
+  updated_at: string | Date | null;
+}
+
+export function kolTodoDtoOf(r: KolTodoRow): KolTodoDto {
+  return {
+    id: String(r.id),
+    content: r.content,
+    priority: r.priority as KolTodoDto['priority'],
+    category: r.category,
+    completed: Boolean(Number(r.completed ?? 0)),
+    /** DATE 列只取日期部分：带上 00:00:00 会让日历分组多一次字符串截断 */
+    dueDate: dateOnly(r.due_date) ?? '',
+    orderId: r.order_id == null ? null : String(r.order_id),
+    orderNo: r.order_no ?? null,
+    brandId: r.brand_id == null ? null : String(r.brand_id),
+    brandName: r.brand_name ?? null,
+    note: r.note ?? null,
+    createdAt: iso(r.created_at),
+    updatedAt: iso(r.updated_at),
+  };
+}
+
+export interface KolAssetRow extends RowDataPacket {
+  id: unknown;
+  order_id: unknown;
+  order_no_snapshot: string | null;
+  brand_name_snapshot: string | null;
+  product_name: string;
+  product_value_cent: unknown;
+  image_urls: unknown;
+  sale_status: string;
+  sold_amount_cent: unknown;
+  sold_date: unknown;
+  note: string | null;
+  created_at: string | Date | null;
+}
+
+export function kolAssetDtoOf(r: KolAssetRow): KolAssetDto {
+  return {
+    id: String(r.id),
+    orderId: r.order_id == null ? null : String(r.order_id),
+    orderNo: r.order_no_snapshot ?? null,
+    brandName: r.brand_name_snapshot ?? null,
+    productName: r.product_name,
+    productValueCent: Number(r.product_value_cent ?? 0),
+    imageUrls: asUrlArray(r.image_urls),
+    saleStatus: r.sale_status as KolAssetDto['saleStatus'],
+    /** 未卖出时是 0 而不是标价：用标价冒充收益是最容易骗自己的一步 */
+    soldAmountCent: Number(r.sold_amount_cent ?? 0),
+    soldDate: dateOnly(r.sold_date),
+    note: r.note ?? null,
+    createdAt: iso(r.created_at),
   };
 }
 

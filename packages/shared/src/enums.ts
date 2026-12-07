@@ -206,6 +206,23 @@ export const AUDIT_ACTIONS = [
   'KOL_ORDER_IMPORT',
   /** 上传/删除结算批次的转账凭证 */
   'KOL_SETTLEMENT_VOUCHER',
+  /** 维护商单模板（新建 / 修改 / 删除） */
+  'KOL_TEMPLATE_UPSERT',
+  'KOL_TEMPLATE_DELETE',
+  /** 新增 / 删除商单沟通记录（记录不存正文，只存长度，避免泄露客户沟通内容） */
+  'KOL_ORDER_COMMENT_ADD',
+  'KOL_ORDER_COMMENT_DELETE',
+  /** 新增 / 删除付费推广记录 */
+  'KOL_PROMOTION_ADD',
+  'KOL_PROMOTION_DELETE',
+  /** 品牌回款登记（含取消登记） */
+  'KOL_RECEIPT_SETTLE',
+  /** 待办新建 / 修改 / 删除 / 勾选完成 */
+  'KOL_TODO_UPSERT',
+  'KOL_TODO_DELETE',
+  /** 资产库维护（新建 / 修改 / 删除 / 标记售出） */
+  'KOL_ASSET_UPSERT',
+  'KOL_ASSET_DELETE',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
@@ -296,6 +313,29 @@ export const KOL_COMMISSION_BPS_MAX = 10_000;
  */
 export const KOL_PLATFORMS = ['XIAOHONGSHU', 'DOUYIN', 'BILIBILI', 'WEIBO', 'INSTAGRAM', 'OTHER'] as const;
 export type KolPlatform = (typeof KOL_PLATFORMS)[number];
+
+/**
+ * 品牌回款状态。
+ *
+ * PENDING 一点没收到 / PARTIAL 收了部分 / RECEIVED 已收齐 / WAIVED 免收或坏账核销。
+ * 与商单状态正交：商单可以「已完成但一分钱没收到」，也可以「进行中但品牌先付了定金」。
+ * 所以不要拿商单状态反推回款，反过来也不行。
+ */
+export const KOL_RECEIPT_STATUSES = ['PENDING', 'PARTIAL', 'RECEIVED', 'WAIVED'] as const;
+export type KolReceiptStatus = (typeof KOL_RECEIPT_STATUSES)[number];
+
+/** 待办优先级：只影响排序与颜色，不做流程拦截 */
+export const KOL_TODO_PRIORITIES = ['HIGH', 'MEDIUM', 'LOW'] as const;
+export type KolTodoPriority = (typeof KOL_TODO_PRIORITIES)[number];
+
+/**
+ * 资产处置状态。
+ *
+ * KEEP 自留（还在手上，可按产品价值估算）/ SOLD 已售（记实际卖出价，用于算置换单的真实收益）。
+ * 置换单拿到的产品到底值不值，只看「产品标价」是自欺欺人——卖得掉才算收入。
+ */
+export const KOL_ASSET_SALE_STATUSES = ['KEEP', 'SOLD'] as const;
+export type KolAssetSaleStatus = (typeof KOL_ASSET_SALE_STATUSES)[number];
 
 /* ---------------- 报名来源 ---------------- */
 /**

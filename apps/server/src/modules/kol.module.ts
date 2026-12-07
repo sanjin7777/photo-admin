@@ -168,6 +168,15 @@ function canReadSensitive(): boolean {
   return getIdentity()?.capabilities.has('admin:kol:sensitive') ?? false;
 }
 
+/**
+ * 是否属于「能碰钱」的角色。
+ * 目前用它把「撤销完成」这种会倒回去改金额的操作收在管理员手里 —— 运营能建单、能推进状态，
+ * 但把一张已完成的单打回进行中再改金额，等于事后改账。
+ */
+function canSettleMoney(): boolean {
+  return getIdentity()?.capabilities.has('admin:kol:settle') ?? false;
+}
+
 /** LIKE 关键字转义：`%` `_` `\` 不转义的话用户搜一个 `%` 就会命中全部 */
 function likeOf(keyword: string): string {
   return `%${keyword.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
@@ -1201,6 +1210,11 @@ export function mountKol(app: Express): void {
     const current = rows[0];
     if (!current) throw new AppError(BIZ_CODES.RESOURCE_NOT_FOUND);
     if (current.status === 'CANCELLED') throw new AppError(BIZ_CODES.INVALID_PARAM, '已取消的商单不能修改');
+    // 已完成 = 这笔合作与金额已经对外成立，内容再能被随手改掉就等于没有台账。
+    // 真要改必须先「撤销完成」（管理员操作），让这次改动在审计里留下两次状态变更。
+    if (current.status === 'COMPLETED') {
+      throw new AppError(BIZ_CODES.INVALID_PARAM, '已完成的商单内容已锁定；如需更正请先「撤销完成」');
+    }
     if (Number(current.settled ?? 0) === 1) {
       throw new AppError(BIZ_CODES.INVALID_PARAM, '该商单已进入结算批次，如需调整请先作废批次');
     }
@@ -1251,6 +1265,33 @@ export function mountKol(app: Express): void {
     );
     const current = rows[0];
     if (!current) throw new AppError(BIZ_CODES.RESOURCE_NOT_FOUND);
+
+    // 撤销完成：把已完成打回进行中，好让内容与金额能被更正。
+    // 只给能碰钱的角色（管理员），且必须在没有结算批次绑着的时候做 —— 否则批次里的金额就与商单对不上了。
+    if (b.action === 'REOPEN') {
+      if (!canSettleMoney()) {
+        throw new AppError(BIZ_CODES.FORBIDDEN, '撤销完成需要管理员权限');
+      }
+      if (current.status !== 'COMPLETED') {
+        throw new AppError(BIZ_CODES.ILLEGAL_TRANSITION, '只有已完成的商单可以撤销完成');
+      }
+      if (Number(current.settled ?? 0) === 1) {
+        throw new AppError(BIZ_CODES.INVALID_PARAM, '该商单已进入结算批次，请先在结算管理里作废批次');
+      }
+      await pool.execute(
+        `UPDATE kol_orders SET status = 'IN_PROGRESS', updated_at = ? WHERE id = ?`,
+        [toSqlDateTime(), req.params.id],
+      );
+      await auditOf(res)?.({
+        action: 'KOL_ORDER_STATUS_CHANGE',
+        targetType: 'kol_order',
+        targetId: req.params.id,
+        before: { status: 'COMPLETED' },
+        after: { status: 'IN_PROGRESS', action: 'REOPEN', ...(b.reason ? { reason: b.reason } : {}) },
+      });
+      sendOk(res, { id: req.params.id, status: 'IN_PROGRESS' });
+      return;
+    }
 
     const next: KolOrderStatus = b.action === 'DELIVER'
       ? 'DELIVERED'

@@ -166,6 +166,29 @@ export const ENDPOINTS = {
       exports: '/admin/kol/exports',
       /** 模卡模板（全局一份，不是每个达人各存一套） */
       compCardTemplate: '/admin/kol/comp-card-template',
+      /** 商单模板：一键创建重复商单 */
+      orderTemplates: '/admin/kol/order-templates',
+      orderTemplate: (id: string) => `/admin/kol/order-templates/${id}`,
+      /** 商单沟通记录（追加式，不可编辑） */
+      orderComments: (id: string) => `/admin/kol/orders/${id}/comments`,
+      orderComment: (id: string, commentId: string) =>
+        `/admin/kol/orders/${id}/comments/${commentId}`,
+      /** 付费推广（投流）记录 */
+      orderPromotions: (id: string) => `/admin/kol/orders/${id}/promotions`,
+      orderPromotion: (id: string, promotionId: string) =>
+        `/admin/kol/orders/${id}/promotions/${promotionId}`,
+      /** 品牌回款（应收）列表与登记 */
+      receipts: '/admin/kol/receipts',
+      receipt: (orderId: string) => `/admin/kol/receipts/${orderId}`,
+      /** 待办与日程 */
+      todos: '/admin/kol/todos',
+      todo: (id: string) => `/admin/kol/todos/${id}`,
+      calendar: '/admin/kol/calendar',
+      /** 资产库（置换所得产品） */
+      assets: '/admin/kol/assets',
+      asset: (id: string) => `/admin/kol/assets/${id}`,
+      /** 数据统计（按自然年聚合，与概览分开） */
+      analytics: '/admin/kol/analytics',
     },
   },
 } as const;

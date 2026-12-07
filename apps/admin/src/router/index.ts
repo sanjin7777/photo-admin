@@ -43,10 +43,15 @@ export const adminMenus: AdminMenu[] = [
 
   /* ---------------- KOL 商务 ---------------- */
   { to: '/kol', label: '商务概览', group: '总览', capabilities: ['admin:kol:read'] as Capability[], workspace: 'kol' },
+  { to: '/kol/analytics', label: '数据统计', group: '总览', capabilities: ['admin:kol:read'] as Capability[], workspace: 'kol' },
   { to: '/kol/orders', label: '商单管理', group: '业务', capabilities: ['admin:kol:read'] as Capability[], workspace: 'kol' },
+  { to: '/kol/templates', label: '商单模板', group: '业务', capabilities: ['admin:kol:read'] as Capability[], workspace: 'kol' },
   { to: '/kol/brands', label: '品牌管理', group: '业务', capabilities: ['admin:kol:read'] as Capability[], workspace: 'kol' },
   { to: '/kol/kols', label: '达人档案', group: '业务', capabilities: ['admin:kol:read'] as Capability[], workspace: 'kol' },
+  { to: '/kol/receipts', label: '品牌回款', group: '结算', capabilities: ['admin:kol:read'] as Capability[], workspace: 'kol' },
   { to: '/kol/settlements', label: '结算管理', group: '结算', capabilities: ['admin:kol:read'] as Capability[], workspace: 'kol' },
+  { to: '/kol/todos', label: '待办与日程', group: '日程', capabilities: ['admin:kol:read'] as Capability[], workspace: 'kol' },
+  { to: '/kol/assets', label: '资产库', group: '日程', capabilities: ['admin:kol:read'] as Capability[], workspace: 'kol' },
 ];
 
 const router = createRouter({
@@ -72,10 +77,15 @@ const router = createRouter({
 
         /* ---------------- KOL 商务 ---------------- */
         { path: 'kol', component: () => import('../views/kol/KolOverviewView.vue'), meta: { title: '商务概览', capabilities: ['admin:kol:read'], workspace: 'kol' } },
+        { path: 'kol/analytics', component: () => import('../views/kol/KolAnalyticsView.vue'), meta: { title: '数据统计', capabilities: ['admin:kol:read'], workspace: 'kol' } },
         { path: 'kol/orders', component: () => import('../views/kol/KolOrdersView.vue'), meta: { title: '商单管理', capabilities: ['admin:kol:read'], workspace: 'kol' } },
+        { path: 'kol/templates', component: () => import('../views/kol/KolTemplatesView.vue'), meta: { title: '商单模板', capabilities: ['admin:kol:read'], workspace: 'kol' } },
         { path: 'kol/brands', component: () => import('../views/kol/KolBrandsView.vue'), meta: { title: '品牌管理', capabilities: ['admin:kol:read'], workspace: 'kol' } },
         { path: 'kol/kols', component: () => import('../views/kol/KolProfilesView.vue'), meta: { title: '达人档案', capabilities: ['admin:kol:read'], workspace: 'kol' } },
+        { path: 'kol/receipts', component: () => import('../views/kol/KolReceiptsView.vue'), meta: { title: '品牌回款', capabilities: ['admin:kol:read'], workspace: 'kol' } },
         { path: 'kol/settlements', component: () => import('../views/kol/KolSettlementsView.vue'), meta: { title: '结算管理', capabilities: ['admin:kol:read'], workspace: 'kol' } },
+        { path: 'kol/todos', component: () => import('../views/kol/KolTodosView.vue'), meta: { title: '待办与日程', capabilities: ['admin:kol:read'], workspace: 'kol' } },
+        { path: 'kol/assets', component: () => import('../views/kol/KolAssetsView.vue'), meta: { title: '资产库', capabilities: ['admin:kol:read'], workspace: 'kol' } },
       ],
     },
     { path: '/:pathMatch(.*)*', redirect: '/' },

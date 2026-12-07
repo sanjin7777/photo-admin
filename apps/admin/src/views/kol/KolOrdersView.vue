@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import type {
   KolBrandDto,
   KolOrderDto,
@@ -8,10 +9,14 @@ import type {
   KolPlatform,
   KolProfileDto,
   KolOrderStatus,
+  KolOrderCommentDto,
+  KolPaidPromotionDto,
+  KolOrderTemplateDto,
 } from '@photo/shared';
 import { parseYuanToCent } from '@photo/shared';
 import { api } from '../../api';
 import { useUiStore } from '../../stores/ui';
+import { useSessionStore } from '../../stores/session';
 import ResponsiveTable, { type TableColumn } from '../../components/ResponsiveTable.vue';
 import { bpsText, money } from '../../utils/money';
 import { SOCIAL_PLATFORM } from '../../utils/labels';
@@ -112,13 +117,15 @@ const brandOptions = ref<KolBrandDto[]>([]);
 const kolOptions = ref<KolProfileDto[]>([]);
 
 async function loadOptions(): Promise<void> {
-  const [brands, kols] = await Promise.all([
+  const [brands, kols, tpls] = await Promise.all([
     api.admin.kol.brands.options().catch(() => [] as KolBrandDto[]),
     // 达人数量目前是个位数，一次取 100 足够；超过再改造成远程搜索
     api.admin.kol.profiles.list({ page: 1, pageSize: 100 }).catch(() => ({ list: [], total: 0 })),
+    api.admin.kol.orderTemplates.list({ page: 1, pageSize: 100 }).catch(() => ({ list: [], total: 0 })),
   ]);
   brandOptions.value = brands;
   kolOptions.value = 'list' in kols ? kols.list : [];
+  templates.value = tpls.list;
 }
 
 /* ---------------- 新建 / 编辑 ---------------- */
@@ -181,6 +188,7 @@ function resetForm(): void {
 async function openCreate(): Promise<void> {
   editingId.value = null;
   editingSettled.value = false;
+  pickTemplateId.value = '';
   resetForm();
   await loadOptions();
   dialogOpen.value = true;
@@ -262,18 +270,47 @@ async function save(): Promise<void> {
 
 /* ---------------- 状态流转 ---------------- */
 const acting = ref<string | null>(null);
+const session = useSessionStore();
+/** 撤销完成会倒回去改金额，属于「碰钱」的操作，只给有结算权限的人（管理员） */
+const canSettle = computed(() => session.can('admin:kol:settle'));
 
-async function act(o: KolOrderDto, action: 'DELIVER' | 'COMPLETE' | 'CANCEL'): Promise<void> {
-  const label = action === 'DELIVER' ? '标记为已交付' : action === 'COMPLETE' ? '标记为已完成' : '取消这张商单';
+/**
+ * 已完成 / 已取消的商单不再允许改内容：
+ * 这两种状态意味着「对外的口径已经定下来了」（完成=要付达人钱，取消=作废），
+ * 还能随手改金额就等于没有台账。要改必须先撤销完成，让审计里留下两次状态变更。
+ */
+function canEditOf(o: KolOrderDto): boolean {
+  if (o.settled) return false;
+  return o.status === 'IN_PROGRESS' || o.status === 'DELIVERED';
+}
+
+function editBlockedHint(o: KolOrderDto): string {
+  if (o.settled) return '已进入结算批次，需先作废批次';
+  if (o.status === 'COMPLETED') return '已完成的商单不可改；如需更正请先「撤销完成」';
+  if (o.status === 'CANCELLED') return '已取消的商单不能修改';
+  return '';
+}
+
+async function act(o: KolOrderDto, action: 'DELIVER' | 'COMPLETE' | 'CANCEL' | 'REOPEN'): Promise<void> {
+  const label = action === 'DELIVER'
+    ? '标记为已交付'
+    : action === 'COMPLETE'
+      ? '标记为已完成'
+      : action === 'REOPEN' ? '撤销完成' : '取消这张商单';
+  const extra = action === 'CANCEL'
+    ? '取消后不可恢复，已结算的单无法取消。'
+    : action === 'REOPEN'
+      ? '撤销后这张单回到「进行中」，可以修改内容与金额，改完请重新点「完成」。'
+      : '';
   try {
-    await ui.confirm(`确认${label}？${action === 'CANCEL' ? '取消后不可恢复，已结算的单无法取消。' : ''}`);
+    await ui.confirm(`确认${label}？${extra}`);
   } catch {
     return;
   }
   acting.value = o.id;
   try {
     await api.admin.kol.orders.act(o.id, { action });
-    ui.notify('已更新状态', 'success');
+    ui.notify(action === 'REOPEN' ? '已撤销完成，可以修改了' : '已更新状态', 'success');
     await load();
   } catch {
     // 已提示
@@ -499,9 +536,144 @@ async function exportCsv(): Promise<void> {
   }
 }
 
+/* ---------------- 商单详情（沟通记录 + 付费推广 + 回款） ---------------- */
+const detailOpen = ref(false);
+const detailLoading = ref(false);
+const detailOrder = ref<KolOrderDto | null>(null);
+const comments = ref<KolOrderCommentDto[]>([]);
+const promotions = ref<KolPaidPromotionDto[]>([]);
+const commentText = ref('');
+const commentSaving = ref(false);
+const promoForm = reactive({ platform: 'XIAOHONGSHU' as KolPlatform, amountYuan: null as number | null, note: '' });
+const promoSaving = ref(false);
+
+const promotionTotal = computed(() => promotions.value.reduce((s, p) => s + p.amountCent, 0));
+
+async function loadDetail(orderId: string): Promise<void> {
+  detailLoading.value = true;
+  try {
+    const [order, commentPage, promoList] = await Promise.all([
+      api.admin.kol.orders.detail(orderId),
+      api.admin.kol.comments.list(orderId, { page: 1, pageSize: 100 }),
+      api.admin.kol.promotions.list(orderId),
+    ]);
+    detailOrder.value = order;
+    comments.value = commentPage.list;
+    promotions.value = promoList;
+  } finally {
+    detailLoading.value = false;
+  }
+}
+
+async function openDetail(o: KolOrderDto): Promise<void> {
+  detailOpen.value = true;
+  commentText.value = '';
+  promoForm.platform = 'XIAOHONGSHU';
+  promoForm.amountYuan = null;
+  promoForm.note = '';
+  await loadDetail(o.id);
+}
+
+async function addComment(): Promise<void> {
+  const order = detailOrder.value;
+  const text = commentText.value.trim();
+  if (!order || !text) return;
+  commentSaving.value = true;
+  try {
+    await api.admin.kol.comments.add(order.id, { content: text });
+    commentText.value = '';
+    await loadDetail(order.id);
+  } finally {
+    commentSaving.value = false;
+  }
+}
+
+async function removeComment(c: KolOrderCommentDto): Promise<void> {
+  const order = detailOrder.value;
+  if (!order) return;
+  try {
+    await ui.confirm('删除这条沟通记录？记录一旦删除无法恢复。');
+  } catch {
+    return;
+  }
+  await api.admin.kol.comments.remove(order.id, c.id);
+  await loadDetail(order.id);
+}
+
+async function addPromotion(): Promise<void> {
+  const order = detailOrder.value;
+  if (!order) return;
+  if (!promoForm.amountYuan || promoForm.amountYuan <= 0) {
+    ui.notify('请填写推广金额', 'warning');
+    return;
+  }
+  promoSaving.value = true;
+  try {
+    await api.admin.kol.promotions.add(order.id, {
+      platform: promoForm.platform,
+      amountCent: Math.round(promoForm.amountYuan * 100),
+      note: promoForm.note || null,
+    });
+    promoForm.amountYuan = null;
+    promoForm.note = '';
+    await loadDetail(order.id);
+  } finally {
+    promoSaving.value = false;
+  }
+}
+
+async function removePromotion(p: KolPaidPromotionDto): Promise<void> {
+  const order = detailOrder.value;
+  if (!order) return;
+  try {
+    await ui.confirm('删除这条推广费记录？');
+  } catch {
+    return;
+  }
+  await api.admin.kol.promotions.remove(order.id, p.id);
+  await loadDetail(order.id);
+}
+
+/* ---------------- 从模板一键起单 ---------------- */
+const route = useRoute();
+const templates = ref<KolOrderTemplateDto[]>([]);
+const pickTemplateId = ref('');
+
+/** 模板下拉选中即预填；用户随后仍可改任何一项（模板只是起点） */
+function onPickTemplate(templateId: string): void {
+  const tpl = templates.value.find((t) => t.id === templateId);
+  if (tpl) applyTemplate(tpl);
+}
+
+/** 模板只预填投放方式；达人/品牌/接单日仍要人手确认 */
+function applyTemplate(tpl: KolOrderTemplateDto): void {
+  form.title = tpl.title;
+  form.type = tpl.type;
+  form.platforms = [...tpl.platforms];
+  form.deliverable = tpl.deliverable ?? '';
+  form.grossYuan = tpl.grossCent / 100;
+  form.commissionPercent = tpl.commissionBps === null ? null : tpl.commissionBps / 100;
+  form.productName = tpl.productName ?? '';
+  form.productValueYuan = tpl.productValueCent === null ? null : tpl.productValueCent / 100;
+  form.note = tpl.note ?? '';
+}
+
 onMounted(async () => {
   await load();
   await loadOptions();
+  // 从「商单模板」页跳过来时带 templateId，先把内容填好再开弹窗
+  const templateId = typeof route.query.templateId === 'string' ? route.query.templateId : '';
+  if (templateId) {
+    const tpl = await api.admin.kol.orderTemplates
+      .list({ page: 1, pageSize: 100 })
+      .then((res) => res.list.find((t) => t.id === templateId) ?? null)
+      .catch(() => null);
+    await openCreate();
+    if (tpl) {
+      applyTemplate(tpl);
+      ui.notify(`已按模板「${tpl.name}」预填，请选择达人与品牌`, 'success');
+    }
+  }
 });
 </script>
 
@@ -564,7 +736,10 @@ onMounted(async () => {
           <template v-else-if="column.key === 'acceptDate'">{{ row.acceptDate ?? '—' }}</template>
           <template v-else-if="column.key === 'actions'">
             <div class="flex flex-wrap gap-1">
-              <el-button size="small" text :disabled="row.settled"
+              <el-button size="small" text @click="openDetail(row.raw as KolOrderDto)">详情</el-button>
+              <!-- 已完成 / 已取消 = 台账已定稿，内容不许再改；要改必须先撤销完成（管理员） -->
+              <el-button size="small" text :disabled="!canEditOf(row.raw as KolOrderDto)"
+                :title="editBlockedHint(row.raw as KolOrderDto)"
                 @click="openEdit(row.raw as KolOrderDto)">编辑</el-button>
               <el-button size="small" text @click="openLinks(row.raw as KolOrderDto)">
                 链接<template v-if="row.publishLinkCount"> {{ row.publishLinkCount }}</template>
@@ -574,6 +749,10 @@ onMounted(async () => {
               <el-button v-if="row.status === 'IN_PROGRESS' || row.status === 'DELIVERED'" size="small" text
                 type="success" :loading="acting === row.id"
                 @click="act(row.raw as KolOrderDto, 'COMPLETE')">完成</el-button>
+              <el-button v-if="row.status === 'COMPLETED' && !row.settled && canSettle" size="small" text
+                type="warning" :loading="acting === row.id"
+                title="撤销后可以改内容与金额，改完请重新点「完成」"
+                @click="act(row.raw as KolOrderDto, 'REOPEN')">撤销完成</el-button>
               <el-button v-if="row.status === 'IN_PROGRESS' || row.status === 'DELIVERED'" size="small" text
                 type="danger" :disabled="row.settled"
                 @click="act(row.raw as KolOrderDto, 'CANCEL')">取消</el-button>
@@ -594,6 +773,22 @@ onMounted(async () => {
       <div class="max-h-[68vh] space-y-3 overflow-y-auto pr-1">
         <el-alert v-if="editingSettled" type="warning" :closable="false" show-icon
           title="这张单已进入结算批次，金额与状态不能再改。如需调整请先在结算管理里作废批次。" />
+
+        <!-- 模板只预填投放方式；达人/品牌/接单日仍要人手确认，所以放在最前面 -->
+        <div v-if="!editingId" class="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-xs text-slate-500">从模板快速填写</span>
+            <el-select v-model="pickTemplateId" placeholder="选择模板（可选）" clearable filterable class="!w-64"
+              @change="onPickTemplate">
+              <el-option v-for="t in templates" :key="t.id" :value="t.id"
+                :label="`${t.name}（${kolBadge(KOL_ORDER_TYPE, t.type).label} · ${money(t.grossCent)}）`" />
+            </el-select>
+            <span v-if="!templates.length" class="text-xs text-slate-400">
+              还没有模板，可先到「商单模板」建一个常用的投放方式
+            </span>
+          </div>
+          <p class="mt-1 text-[11px] text-slate-400">模板会带出内容、类型、平台、金额与比例；达人、品牌、接单日仍需你确认。</p>
+        </div>
 
         <div class="grid grid-cols-2 gap-3">
           <label class="block">
@@ -801,6 +996,78 @@ onMounted(async () => {
           <el-button type="primary" :loading="committing" :disabled="!importPreview || importPreview.ok + importPreview.warn === 0"
             @click="commitImport">确认导入</el-button>
         </div>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="detailOpen" title="商单详情" width="min(760px, 96vw)" top="6vh">
+      <div v-loading="detailLoading" class="max-h-[70vh] space-y-3 overflow-y-auto pr-1">
+        <template v-if="detailOrder">
+          <div class="rounded-lg bg-slate-50 px-3 py-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="font-mono text-xs text-slate-500">{{ detailOrder.orderNo }}</span>
+              <span class="rounded px-1.5 py-0.5 text-xs" :class="kolBadge(KOL_ORDER_STATUS, detailOrder.status).cls">{{ kolBadge(KOL_ORDER_STATUS, detailOrder.status).label }}</span>
+              <span class="rounded px-1.5 py-0.5 text-xs" :class="kolBadge(KOL_ORDER_TYPE, detailOrder.type).cls">{{ kolBadge(KOL_ORDER_TYPE, detailOrder.type).label }}</span>
+              <span v-if="detailOrder.settled" class="rounded bg-slate-200 px-1.5 py-0.5 text-xs text-slate-600">已进批次</span>
+            </div>
+            <p class="mt-1 text-sm font-medium text-slate-900">{{ detailOrder.title }}</p>
+            <p class="mt-0.5 text-xs text-slate-600">{{ detailOrder.kolNickname }} · {{ detailOrder.brandName }}</p>
+            <p class="mt-1 text-xs text-slate-600">
+              品牌付 {{ money(detailOrder.grossCent) }} · 抽成 {{ money(detailOrder.commissionCent) }}（{{ bpsText(detailOrder.commissionBps) }}）· 应付达人 {{ money(detailOrder.netCent) }}
+            </p>
+            <p class="mt-0.5 text-xs text-slate-500">
+              {{ platformsText(detailOrder.platforms, SOCIAL_PLATFORM) }}
+              <span v-if="detailOrder.acceptDate"> · 接单 {{ detailOrder.acceptDate }}</span>
+              <span v-if="detailOrder.submitDate"> · 交稿 {{ detailOrder.submitDate }}</span>
+            </p>
+          </div>
+
+          <!-- 沟通记录 -->
+          <div>
+            <p class="mb-1 text-sm font-medium text-slate-800">沟通记录 <span class="text-xs font-normal text-slate-400">（{{ comments.length }}）</span></p>
+            <div class="space-y-1.5">
+              <div v-for="c in comments" :key="c.id" class="group rounded-lg border border-slate-100 px-2.5 py-1.5">
+                <div class="flex items-start justify-between gap-2">
+                  <p class="whitespace-pre-wrap text-sm text-slate-800">{{ c.content }}</p>
+                  <el-button size="small" text type="danger" class="!opacity-0 group-hover:!opacity-100" @click="removeComment(c)">删除</el-button>
+                </div>
+                <p class="mt-0.5 text-[11px] text-slate-400">{{ c.authorName }} · {{ c.createdAt.slice(0, 16).replace('T', ' ') }}</p>
+              </div>
+              <p v-if="!comments.length" class="rounded-lg bg-slate-50 py-4 text-center text-xs text-slate-400">暂无沟通记录。记录只能追加与删除，不能编辑。</p>
+            </div>
+            <div class="mt-1.5 flex gap-2">
+              <el-input v-model="commentText" type="textarea" :rows="2" maxlength="1000" placeholder="例如：品牌确认选题，明天出脚本" @keyup.ctrl.enter="addComment" />
+              <el-button type="primary" :loading="commentSaving" :disabled="!commentText.trim()" @click="addComment">添加</el-button>
+            </div>
+          </div>
+
+          <!-- 付费推广 -->
+          <div>
+            <p class="mb-1 text-sm font-medium text-slate-800">
+              付费推广记录 <span class="text-xs font-normal text-slate-400">（合计 {{ money(promotionTotal) }}）</span>
+            </p>
+            <div class="space-y-1">
+              <div v-for="p in promotions" :key="p.id" class="group flex items-center gap-2 rounded-lg border border-slate-100 px-2.5 py-1.5 text-sm">
+                <span class="rounded bg-slate-100 px-1.5 py-0.5 text-xs">{{ SOCIAL_PLATFORM[p.platform] ?? p.platform }}</span>
+                <span class="font-medium">{{ money(p.amountCent) }}</span>
+                <span class="min-w-0 flex-1 truncate text-xs text-slate-500">{{ p.note || '—' }}</span>
+                <el-button size="small" text type="danger" class="!opacity-0 group-hover:!opacity-100" @click="removePromotion(p)">删除</el-button>
+              </div>
+              <p v-if="!promotions.length" class="rounded-lg bg-slate-50 py-3 text-center text-xs text-slate-400">暂无付费推广记录</p>
+            </div>
+            <div class="mt-1.5 flex flex-wrap items-end gap-2">
+              <el-select v-model="promoForm.platform" class="!w-28">
+                <el-option v-for="(label, key) in SOCIAL_PLATFORM" :key="key" :label="label" :value="key" />
+              </el-select>
+              <el-input-number v-model="promoForm.amountYuan" :min="0" :precision="2" :step="50" placeholder="金额" class="!w-32" />
+              <el-input v-model="promoForm.note" placeholder="备注（投了什么）" class="!w-52" />
+              <el-button :loading="promoSaving" @click="addPromotion">记一笔</el-button>
+            </div>
+            <p class="mt-1 text-[11px] text-slate-400">推广费不是收入，也不参与抽成计算，只用于统计这一单的真实投入。</p>
+          </div>
+        </template>
+      </div>
+      <template #footer>
+        <el-button @click="detailOpen = false">关闭</el-button>
       </template>
     </el-dialog>
   </section>

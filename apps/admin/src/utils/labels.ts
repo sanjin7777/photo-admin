@@ -94,6 +94,12 @@ export const AUDIT_ACTION: Record<string, string> = {
   KOL_PROFILE_UPSERT: '维护达人档案', KOL_PROFILE_DELETE: '删除达人档案',
   KOL_ORDER_UPSERT: '新建或修改商单', KOL_ORDER_STATUS_CHANGE: '商单状态变更',
   KOL_SETTLEMENT_CREATE: '生成结算批次', KOL_SETTLEMENT_STATUS_CHANGE: '结算状态变更',
+  KOL_TEMPLATE_UPSERT: '维护商单模板', KOL_TEMPLATE_DELETE: '删除商单模板',
+  KOL_ORDER_COMMENT_ADD: '添加沟通记录', KOL_ORDER_COMMENT_DELETE: '删除沟通记录',
+  KOL_PROMOTION_ADD: '记录付费推广', KOL_PROMOTION_DELETE: '删除付费推广',
+  KOL_RECEIPT_SETTLE: '登记品牌回款',
+  KOL_TODO_UPSERT: '维护待办', KOL_TODO_DELETE: '删除待办',
+  KOL_ASSET_UPSERT: '维护资产', KOL_ASSET_DELETE: '删除资产',
   KOL_ORDER_LINKS: '维护发布链接', KOL_ORDER_IMPORT: '批量导入商单',
   KOL_SETTLEMENT_VOUCHER: '上传结算凭证',
 };

@@ -8,13 +8,16 @@
  */
 import { z } from 'zod';
 import {
+  KOL_ASSET_SALE_STATUSES,
   KOL_COMMISSION_BPS_MAX,
   KOL_ORDER_STATUSES,
   KOL_ORDER_TYPES,
   KOL_PLATFORMS,
   KOL_PROFILE_STATUSES,
+  KOL_RECEIPT_STATUSES,
   KOL_SETTLE_MODES,
   KOL_SETTLEMENT_STATUSES,
+  KOL_TODO_PRIORITIES,
 } from '../enums';
 import { compCardLayoutSchema } from './compCard';
 import { centSchema, dateRangeSchema, idSchema, pageQuerySchema, reasonSchema } from './common';
@@ -156,10 +159,14 @@ export type KolOrderListQueryInput = z.infer<typeof kolOrderListQuerySchema>;
  * 商单状态流转：只接受「动作」不接受目标状态。
  * 与摄影会侧 `assertTransition` 的口径一致——目标状态由服务端按迁移表算，
  * 前端传什么目标状态都不作数。
+ *
+ * `REOPEN`（撤销完成）是唯一往回走的动作：已完成之后内容与金额就锁死了，
+ * 真填错必须先把状态退回去，让「改了什么」在审计里留下两次状态变更。
+ * 它由服务端额外校验「管理员 + 未进结算批次」，不在 `KOL_ORDER_TRANSITIONS` 里走。
  */
 export const kolOrderActionSchema = z
   .object({
-    action: z.enum(['DELIVER', 'COMPLETE', 'CANCEL']),
+    action: z.enum(['DELIVER', 'COMPLETE', 'CANCEL', 'REOPEN']),
     reason: reasonSchema.optional(),
   })
   .strict();
@@ -347,3 +354,231 @@ export const kolExportSchema = z
   })
   .strict();
 export type KolExportPayload = z.infer<typeof kolExportSchema>;
+
+/* ---------------- 商单模板 ---------------- */
+
+/**
+ * 模板只收「可复用字段」：达人、品牌、状态、日期都不在里面。
+ *
+ * 一旦模板能存达人/品牌，一键创建就会把上一条的归属带过来，
+ * 而运营用它正是因为「只复用投放方式，人和品牌每次都不一样」。
+ */
+export const kolOrderTemplateSchema = z
+  .object({
+    name: z.string().trim().min(1, '模板名称必填').max(40),
+    title: z.string().trim().min(1, '商单标题必填').max(80),
+    type: z.enum(KOL_ORDER_TYPES).default('PAID'),
+    platforms: z.array(z.enum(KOL_PLATFORMS)).max(6).default([]),
+    grossCent: centSchema,
+    /** null = 用所选达人的默认比例 */
+    commissionBps: commissionBpsSchema.nullable().optional(),
+    deliverable: z.string().trim().max(1000).nullable().optional(),
+    productName: z.string().trim().max(80).nullable().optional(),
+    productValueCent: centSchema.nullable().optional(),
+    note: z.string().trim().max(1000).nullable().optional(),
+  })
+  .strict();
+
+export type KolOrderTemplatePayload = z.infer<typeof kolOrderTemplateSchema>;
+
+export const kolOrderTemplateListQuerySchema = pageQuerySchema
+  .extend({
+    keyword: z.string().trim().max(64).optional(),
+  })
+  .strict();
+
+export type KolOrderTemplateListQueryInput = z.infer<typeof kolOrderTemplateListQuerySchema>;
+
+/* ---------------- 沟通记录 ---------------- */
+
+export const kolOrderCommentSchema = z
+  .object({
+    content: z.string().trim().min(1, '请填写沟通内容').max(1000, '单条沟通记录最多 1000 字'),
+  })
+  .strict();
+
+export type KolOrderCommentPayload = z.infer<typeof kolOrderCommentSchema>;
+
+/** 沟通记录分页：只有 page/pageSize，没有筛选维度 */
+export const kolOrderCommentListQuerySchema = pageQuerySchema.strict();
+
+export type KolOrderCommentListQueryInput = z.infer<typeof kolOrderCommentListQuerySchema>;
+
+/* ---------------- 付费推广 ---------------- */
+
+export const kolPaidPromotionSchema = z
+  .object({
+    platform: z.enum(KOL_PLATFORMS),
+    amountCent: centSchema,
+    note: z.string().trim().max(200).nullable().optional(),
+  })
+  .strict();
+
+export type KolPaidPromotionPayload = z.infer<typeof kolPaidPromotionSchema>;
+
+/* ---------------- 品牌回款 ---------------- */
+
+/**
+ * 回款登记。
+ *
+ * `receivedCent` 只在 PARTIAL 时必填（部分到账），其余状态由服务端按应收补齐：
+ * RECEIVED 记全额、WAIVED 记 0、PENDING 也记 0。让前端手填「已收齐多少钱」
+ * 没有任何意义，填错还会让「未收金额」变成负数。
+ */
+export const kolReceiptSettleSchema = z
+  .object({
+    status: z.enum(KOL_RECEIPT_STATUSES),
+    receivedCent: centSchema.nullable().optional(),
+    receivedAt: z.string().trim().max(32).nullable().optional(),
+    receivedMethod: z.string().trim().max(32).nullable().optional(),
+    note: z.string().trim().max(200).nullable().optional(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.status === 'PARTIAL' && (value.receivedCent == null || value.receivedCent <= 0)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['receivedCent'],
+        message: '部分回款必须填写已收金额',
+      });
+    }
+  });
+
+export type KolReceiptSettlePayload = z.infer<typeof kolReceiptSettleSchema>;
+
+export type KolReceiptListQueryInput = z.infer<typeof kolReceiptListQuerySchema>;
+
+export const kolReceiptListQuerySchema = pageQuerySchema
+  .extend({
+    keyword: z.string().trim().max(64).optional(),
+    status: z.enum(KOL_RECEIPT_STATUSES).optional(),
+    brandId: idSchema.optional(),
+    dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  })
+  .strict();
+
+/* ---------------- 待办与日程 ---------------- */
+
+const daySchema = z
+  .string()
+  .trim()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式应为 YYYY-MM-DD');
+
+export const kolTodoSchema = z
+  .object({
+    content: z.string().trim().min(1, '待办内容必填').max(200),
+    priority: z.enum(KOL_TODO_PRIORITIES).default('MEDIUM'),
+    category: z.string().trim().max(20).default('其他'),
+    dueDate: daySchema,
+    orderId: idSchema.nullable().optional(),
+    brandId: idSchema.nullable().optional(),
+    note: z.string().trim().max(500).nullable().optional(),
+  })
+  .strict();
+
+export type KolTodoPayload = z.infer<typeof kolTodoSchema>;
+
+export const kolTodoUpdateSchema = kolTodoSchema
+  .partial()
+  .extend({
+    completed: z.boolean().optional(),
+  })
+  .strict();
+
+export type KolTodoUpdatePayload = z.infer<typeof kolTodoUpdateSchema>;
+
+export const kolTodoListQuerySchema = pageQuerySchema
+  .extend({
+    keyword: z.string().trim().max(64).optional(),
+    priority: z.enum(KOL_TODO_PRIORITIES).optional(),
+    category: z.string().trim().max(20).optional(),
+    completed: z
+      .union([z.boolean(), z.enum(['true', 'false'])])
+      .optional()
+      .transform((v) => (v == null ? undefined : v === true || v === 'true')),
+    dateFrom: daySchema.optional(),
+    dateTo: daySchema.optional(),
+  })
+  .strict();
+
+export const kolCalendarQuerySchema = z
+  .object({
+    month: z
+      .string()
+      .trim()
+      .regex(/^\d{4}-\d{2}$/, '月份格式应为 YYYY-MM')
+      .optional(),
+  })
+  .strict();
+
+/* ---------------- 资产库 ---------------- */
+
+export const kolAssetSchema = z
+  .object({
+    productName: z.string().trim().min(1, '产品名称必填').max(80),
+    productValueCent: centSchema,
+    imageUrls: z.array(z.string().trim().min(1).max(512)).max(6).default([]),
+    /** 关联商单：手建的资产可以不带 */
+    orderId: idSchema.nullable().optional(),
+    saleStatus: z.enum(KOL_ASSET_SALE_STATUSES).default('KEEP'),
+    soldAmountCent: centSchema.optional(),
+    soldDate: daySchema.nullable().optional(),
+    note: z.string().trim().max(500).nullable().optional(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.saleStatus === 'SOLD') {
+      if (value.soldAmountCent == null) {
+        ctx.addIssue({ code: 'custom', path: ['soldAmountCent'], message: '已售资产要填卖出金额' });
+      }
+      if (!value.soldDate) {
+        ctx.addIssue({ code: 'custom', path: ['soldDate'], message: '已售资产要填卖出日期' });
+      }
+    }
+  });
+
+export type KolAssetPayload = z.infer<typeof kolAssetSchema>;
+
+export const kolAssetListQuerySchema = pageQuerySchema
+  .extend({
+    keyword: z.string().trim().max(64).optional(),
+    saleStatus: z.enum(KOL_ASSET_SALE_STATUSES).optional(),
+    brandId: idSchema.optional(),
+  })
+  .strict();
+
+/* ---------------- 数据统计 ---------------- */
+
+export const kolAnalyticsQuerySchema = z
+  .object({
+    year: z.coerce.number().int().min(2000).max(2100).optional(),
+    brandId: idSchema.optional(),
+    kolId: idSchema.optional(),
+  })
+  .strict();
+
+/* ---------------- 派生输入类型（服务端 validateQuery 用） ---------------- */
+
+export type KolTodoListQueryInput = z.infer<typeof kolTodoListQuerySchema>;
+export type KolAssetListQueryInput = z.infer<typeof kolAssetListQuerySchema>;
+
+/**
+ * 资产更新：全部可选，且不带 `superRefine`。
+ *
+ * 局部更新不能复用创建用的 schema —— 那份要求「SOLD 时必须给卖价与日期」，
+ * 而「只改个备注」的请求里根本没有 saleStatus，`partial()` 也救不了 ZodEffects。
+ */
+export const kolAssetUpdateSchema = z
+  .object({
+    productName: z.string().trim().min(1).max(80).optional(),
+    productValueCent: centSchema.optional(),
+    imageUrls: z.array(z.string().trim().min(1).max(512)).max(6).optional(),
+    saleStatus: z.enum(KOL_ASSET_SALE_STATUSES).optional(),
+    soldAmountCent: centSchema.optional(),
+    soldDate: daySchema.nullable().optional(),
+    note: z.string().trim().max(500).nullable().optional(),
+  })
+  .strict();
+
+export type KolAssetUpdatePayload = z.infer<typeof kolAssetUpdateSchema>;

@@ -130,10 +130,25 @@ export const STATUS_LABELS: Readonly<Record<string, string>> = {
   KOL_ORDER_LINKS: '维护发布链接',
   KOL_ORDER_IMPORT: '批量导入商单',
   KOL_SETTLEMENT_VOUCHER: '上传结算凭证',
+  KOL_TEMPLATE_UPSERT: '维护商单模板',
+  KOL_TEMPLATE_DELETE: '删除商单模板',
+  KOL_ORDER_COMMENT_ADD: '新增商单沟通记录',
+  KOL_ORDER_COMMENT_DELETE: '删除商单沟通记录',
+  KOL_PROMOTION_ADD: '新增付费推广',
+  KOL_PROMOTION_DELETE: '删除付费推广',
+  KOL_RECEIPT_SETTLE: '登记品牌回款',
+  KOL_TODO_UPSERT: '维护待办',
+  KOL_TODO_DELETE: '删除待办',
+  KOL_ASSET_UPSERT: '维护资产',
+  KOL_ASSET_DELETE: '删除资产',
   /** 商单状态（COMPLETED / CANCELLED 与报名共用同一批文案，此处只补新增的） */
   DELIVERED: '已交付',
   IN_PROGRESS: '进行中',
   PAUSED: '已暂停',
+  /** 回款状态：这里的 RECEIVED 与「已收款」不是一回事（后者是 C 端订单收款） */
+  RECEIVED: '已回款',
+  PARTIAL: '部分回款',
+  WAIVED: '免收',
 
   /* 余额流水 biz_type（DDL 实际值，补齐以免界面漏英文） */
   REGISTRATION: '报名扣款',
@@ -215,6 +230,47 @@ export function kolSettleModeLabel(key: string | null | undefined): string {
   if (key == null || key === '') return '—';
   return KOL_SETTLE_MODE_LABELS[key] ?? key;
 }
+
+/** 品牌回款状态的完整文案：`STATUS_LABELS` 里那几条是给流水用的简写 */
+export const KOL_RECEIPT_STATUS_LABELS: Readonly<Record<string, string>> = {
+  PENDING: '待回款',
+  PARTIAL: '部分回款',
+  RECEIVED: '已回款',
+  WAIVED: '免收',
+};
+
+export function kolReceiptStatusLabel(key: string | null | undefined): string {
+  if (key == null || key === '') return '—';
+  return KOL_RECEIPT_STATUS_LABELS[key] ?? key;
+}
+
+export const KOL_TODO_PRIORITY_LABELS: Readonly<Record<string, string>> = {
+  HIGH: '高',
+  MEDIUM: '中',
+  LOW: '低',
+};
+
+export function kolTodoPriorityLabel(key: string | null | undefined): string {
+  if (key == null || key === '') return '—';
+  return KOL_TODO_PRIORITY_LABELS[key] ?? key;
+}
+
+export const KOL_ASSET_SALE_LABELS: Readonly<Record<string, string>> = {
+  KEEP: '自留',
+  SOLD: '已售',
+};
+
+export function kolAssetSaleLabel(key: string | null | undefined): string {
+  if (key == null || key === '') return '—';
+  return KOL_ASSET_SALE_LABELS[key] ?? key;
+}
+
+/** 日历事件的三种来源：接单日 / 交稿日 / 待办截止 */
+export const KOL_CALENDAR_KIND_LABELS: Readonly<Record<string, string>> = {
+  ACCEPT: '接单',
+  SUBMIT: '交稿',
+  TODO: '待办',
+};
 
 /**
  * 投放平台的中文名。
