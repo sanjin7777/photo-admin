@@ -1,4 +1,4 @@
-﻿-- ============================================================================
+-- ============================================================================
 -- 演示种子数据（仅测试环境使用，禁止用于生产）
 -- 账号标识：微信号（唯一）；统一密码由 init-seed.sh 按 SEED_PASSWORD 重新计算后替换 @hash。
 -- 业务规则：仅 VIP / SVIP 拥有余额账户；普通用户报名走线下支付（payment_status=UNPAID）。
@@ -95,6 +95,6 @@ INSERT INTO event_prices (id, event_id, level, price_cent, unit_label, created_a
   (6, 2, 'SVIP',   28800, '场', @now)
 ON DUPLICATE KEY UPDATE price_cent = VALUES(price_cent);
 
--- 登录示例（密码为 SEED_PASSWORD）：
---   curl -X POST https://www.catpaw.art/api/v1/auth/login \
+-- 登录示例（密码为 SEED_PASSWORD；把 https://站点 换成实际访问地址，IP 内测时用 http://IP）：
+--   curl -X POST https://站点/api/v1/auth/login \
 --     -H 'content-type: application/json' -d '{"wechatId":"svip_catpaw","password":"你的密码"}'

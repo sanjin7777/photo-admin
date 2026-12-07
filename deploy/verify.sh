@@ -33,4 +33,10 @@ if printf '%s' "$events" | grep -q '"code":4001'; then
 fi
 
 echo "OK: db=up / 前台 / /admin/ 后台 / API 反代 均正常"
-echo "域名与 HTTPS 需在宝塔侧配置完成后，再用浏览器访问 https://www.catpaw.art/ 验证"
+# 对外地址随 .env.production 变化（IP 内测 / 域名），这里不写死
+if [ -f .env.production ]; then
+  origin="$(grep -E '^PUBLIC_ORIGIN=' .env.production | head -n1 | cut -d= -f2- || true)"
+  [ -n "$origin" ] && echo "用浏览器访问 ${origin}/ 与 ${origin}/admin/ 验证"
+else
+  echo "用浏览器访问部署日志里打印的 PUBLIC_ORIGIN 验证"
+fi

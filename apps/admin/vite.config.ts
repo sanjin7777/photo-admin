@@ -3,7 +3,7 @@ import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
 
 export default defineConfig(() => ({
-  // 后台挂载在 https://www.catpaw.art/admin/ 子路径，资源与路由都以此为 base
+  // 后台挂载在「站点根 + /admin/」子路径（域名或 IP 都一样），资源与路由都以此为 base
   base: '/admin/',
   plugins: [vue()],
   resolve: {

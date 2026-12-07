@@ -21,7 +21,7 @@ const OPERATOR_CONTACT = '【请填写联系邮箱，例如 xxx@example.com】';
       <div>
         <h2 class="text-base font-semibold text-slate-900">一、适用范围与个人信息处理者</h2>
         <p class="mt-1">
-          本政策适用于猫爪社摄影会会员内部活动管理系统（域名 catpaw.art）。
+          本政策适用于猫爪社摄影会会员内部活动管理系统（含前台报名页与后台管理端，以下称「本网站」）。
           我们仅处理为提供活动登记与会员管理所必需的个人信息。
         </p>
         <!-- 合规要点：PIPL 第 17 条要求告知处理者名称与联系方式，二者缺一不可 -->
