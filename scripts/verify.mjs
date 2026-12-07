@@ -3133,4 +3133,195 @@ assert.ok(!/<img :src="url" alt="" class="h-full w-full object-cover" \/>/.test(
     '发布链接的平台不得仍用自由字符串');
 }
 
-console.log(`VERIFY_OK: 68 组断言通过（角色边界/导入/Mock/三块图区/模特独立建档/时段冲突/枚举对齐/邀请码/多名额/手机号移除/会员授予/图片上传/乱码修复/图片诊断/编辑弹窗回填/调账一步化/重置密码/3001修复/改密与强制改密/退款资金链与协议与限流/投票开放与状态回填/投票解耦与流水与报名展示/海报导出与二维码配置/网站与客服二维码/海报标题配置/前台双 Tab 与截止只读/优惠券/积分化与协议同意/注册隐藏与退款场次与权限日志/手动录入与后台易用性/后台整体优化/下拉选人与默认值与时段名额与导出/赠送积分/报名来源与退款渠道/投票图片灯箱/人工报名门槛/模特身高三围会员可见/场景库/会话延长与无操作提示/列表行内门槛与客户端票数手动刷新/投票直接关联模特与全系统去会员诱导/投票结果缩略图与名额名单弹窗/后台自助改密/场次模特照片取自模特库/海报设计器与版式持久化/双模特各自照片与服装/部署打包路径/工程化与真分页/昵称必显/幂等重放与冲突详情透传/普通用户待支付流程/近期排序与游客信息隐藏/取消后收款拦截与线下退款提示/每场人数比/海报多配色与设计器工作台/场次高度自适应与溢出修复/文字排版与效果与锁定及三栏布局/后台取消不受取消窗口限制/同场次内更换时间段/记住账号密码/已结束场次展示状态/驾驶舱代拍容量与下拉瘦身/后台列表图片可放大/KOL商务分区/KOL图表与链接与凭证与导入导出；DDL ${tables.length} 表 / 种子 ${seedTables.length} 表一致；双端能力名对齐`);
+// ---- 69) 模卡与海报尺寸：四种导出尺寸 / 横竖版 / 达人照片墙 ----
+{
+  // 69.1 尺寸表：竖版三种共用 1080×1620 版式，横版单独一套几何
+  assert.equal(S.POSTER_SIZES.length, 4, '导出尺寸应有四档（竖 2:3 / 竖 4:5 / 方 1:1 / 横 16:9）');
+  assert.deepEqual(S.POSTER_SIZES.map((s) => s.key),
+    ['PORTRAIT', 'PORTRAIT_4_5', 'SQUARE', 'LANDSCAPE'],
+    '尺寸顺序是下拉里的展示顺序，竖版在前横版在后');
+  const landSize = S.posterSizeOf('LANDSCAPE');
+  assert.equal(landSize.orientation, 'landscape');
+  assert.equal(landSize.width, S.POSTER_LANDSCAPE_CANVAS.width, '横版尺寸必须与横版画布同口径');
+  assert.equal(landSize.height, S.POSTER_LANDSCAPE_CANVAS.height,
+    '横版尺寸必须与横版画布同口径');
+  assert.equal(S.POSTER_SIZES.filter((s) => s.orientation === 'portrait').length, 3);
+  // 未知 key 回落竖版而不是抛错：前端传来的老数据不该把导出整条路堵死
+  assert.equal(S.posterSizeOf('NOPE').key, 'PORTRAIT', '未知尺寸回落竖版 2:3');
+  assert.equal(S.posterSizeOf(null).key, 'PORTRAIT');
+  assert.equal(S.posterSizeOf(undefined).key, 'PORTRAIT');
+
+  const classic = S.posterPresetOf('classic');
+  const firstBlock = classic.blocks[0];
+
+  // 69.2 等比缩放：坐标按 x/y 各自比例缩，字号与描边按较小比例缩
+  const half = S.scaledLayoutOf(classic, 540, 810);
+  assert.equal(half.blocks.length, classic.blocks.length, '缩放不得丢区块');
+  assert.equal(half.blocks[0].x, Math.round(firstBlock.x / 2));
+  assert.equal(half.blocks[0].w, Math.round(firstBlock.w / 2));
+  const squished = S.scaledLayoutOf(classic, 1080, 1080);
+  assert.equal(squished.blocks[0].x, firstBlock.x, '方图宽度不变，x 不该缩');
+  assert.equal(squished.blocks[0].y, Math.round(firstBlock.y * (1080 / 1620)));
+  if (firstBlock.fontSize != null) {
+    assert.equal(squished.blocks[0].fontSize,
+      Math.max(10, Math.round(firstBlock.fontSize * (2 / 3))),
+      '字号按较小的缩放比缩，方图里不该跟竖图一样大');
+  }
+  // 旋转角度是无量纲属性，缩放后必须原样保留（缩放的是位置不是姿态）
+  assert.equal(half.blocks[0].rotation, firstBlock.rotation, '缩放不得改动旋转角度');
+  assert.equal(half.blocks[0].fontWeight, firstBlock.fontWeight, '缩放不得改动字重');
+
+  // 69.3 横版：所有区块落在 1920×1080 内，且文案/显隐继承竖版
+  const land = S.landscapeLayoutOf(classic);
+  assert.equal(land.blocks.length, classic.blocks.length, '横版不得丢区块');
+  const overflowed = land.blocks
+    .filter((b) => b.x < 0 || b.y < 0 || b.x + b.w > 1920 || b.y + b.h > 1080)
+    .map((b) => b.id);
+  assert.deepEqual(overflowed, [], '横版区块不得超出 1920×1080 画布');
+  const landTitle = land.blocks.find((b) => b.type === 'title');
+  const classicTitle = classic.blocks.find((b) => b.type === 'title');
+  assert.ok(landTitle && classicTitle, '两套版式都必须有标题区块');
+  assert.equal(landTitle.text, classicTitle.text, '横版只换几何，必须继承竖版文案');
+  assert.equal(landTitle.visible, classicTitle.visible, '横版必须继承竖版的显隐状态');
+  assert.equal(landTitle.color, classicTitle.color, '横版必须继承竖版的配色覆盖');
+  // 自定义文字块没有固定槽位，要落在右下预留区而不是叠到图片上
+  const landText = land.blocks.filter((b) => b.type === 'text');
+  assert.ok(landText.every((b) => b.x >= 1360 && b.y >= 880),
+    '自定义文字块在横版里要排进右侧预留区');
+
+  // 69.4 渲染器：尺寸从 size 推出，不能再把 1080×1620 写死
+  const poster64 = read('apps/admin/src/utils/poster.ts');
+  assert.ok(poster64.includes('posterSizeOf(input.size)'), '渲染器须按 size 取画布尺寸');
+  assert.ok(poster64.includes('landscapeLayoutOf('), '横版须换用横向版式');
+  assert.ok(poster64.includes('scaledLayoutOf('), '竖版其它尺寸须等比缩放版式');
+  assert.ok(!/canvas\.width = W;/.test(poster64), '不得再写死 canvas.width = W');
+  assert.ok(!/canvas\.height = H;/.test(poster64), '不得再写死 canvas.height = H');
+  assert.ok(/export \{ POSTER_SIZES \};/.test(poster64), '尺寸表要经 utils/poster 透出给页面');
+  const events64 = read('apps/admin/src/views/EventsView.vue');
+  assert.ok(events64.includes('POSTER_SIZES'), '场次页导出弹窗须提供尺寸选择');
+  assert.ok(/posterSize\.value/.test(events64), '确认导出时须把选中的尺寸传下去');
+
+  // 69.5 模卡：三套版式，纯前端合成（不经过服务端、不写审计）
+  const comp64 = read('apps/admin/src/utils/compCard.ts');
+  // 三个版式常量已上移到 shared（设计器与渲染器都要用），这里只要求页面侧仍从 utils 取到
+  assert.ok(comp64.includes('COMP_CARD_PRESETS'), '模卡应有三种版式');
+  assert.deepEqual([...S.COMP_CARD_PRESETS], ['CLASSIC', 'MAGAZINE', 'GRID'], '三种版式的定义在 shared');
+  assert.ok(comp64.includes('export async function renderCompCard('), '模卡渲染函数');
+  assert.ok(comp64.includes('export async function exportCompCard('), '模卡导出函数');
+  assert.ok(comp64.includes('posterSizeOf('), '模卡尺寸要与海报共用同一张尺寸表');
+  assert.ok(!/fetch\(/.test(comp64), '模卡在前端合成，不该请求服务端');
+  const profiles64 = read('apps/admin/src/views/kol/KolProfilesView.vue');
+  assert.ok(profiles64.includes('photoList'), '达人档案要能维护多张照片');
+  assert.ok(profiles64.includes(':max="6"'), '达人照片最多 6 张');
+  assert.ok(profiles64.includes('openComp('), '达人列表要有模卡入口');
+  assert.ok(profiles64.includes('refreshCompPreview('), '模卡弹窗要有实时预览');
+  assert.ok(profiles64.includes('downloadComp('), '模卡要能下载');
+
+  // 69.6 照片随模特库带入：库里要有列、接口要读要写、带入要整组复制
+  const kolModule64 = read('apps/server/src/modules/kol.module.ts');
+  assert.ok(kolModule64.includes('photo_urls'), 'kol_profiles 须存多张照片');
+  assert.ok(kolModule64.includes('mp.height_cm'), '档案要能带出身高三围供模卡使用');
+  assert.ok(/photoUrls: photos/.test(kolModule64), '从模特库带入时要把模特照片整组复制');
+  const kolDto64 = read('apps/server/src/domain/dto.ts');
+  assert.ok(kolDto64.includes('photoUrls'), 'KolProfileDto 须下发 photoUrls');
+  assert.ok(kolDto64.includes('measurements'), 'KolProfileDto 须下发三围');
+  const mig64 = read('apps/server/src/migrations/036_kol_profile_photos.sql');
+  assert.ok(/ALTER TABLE kol_profiles[\s\S]{0,80}?ADD COLUMN photo_urls JSON/.test(mig64),
+    '迁移 036 须给 kol_profiles 加 photo_urls');
+  const mock64 = read('mock/index.ts');
+  assert.ok(mock64.includes('photoUrls'), 'mock 也要下发 photoUrls，否则演示模式看不到照片');
+}
+
+// ---- 70) 模卡模板：左右两栏 / 横版信息在左 / 自定义模板 / 品牌弹窗 ----
+{
+  // 70.1 模板 schema：默认值、边界、严格模式
+  assert.deepEqual([...S.COMP_CARD_PRESETS], ['CLASSIC', 'MAGAZINE', 'GRID'], '模卡应有三种版式');
+  assert.deepEqual([...S.COMP_CARD_SIDES], ['AUTO', 'LEFT', 'RIGHT', 'TOP', 'BOTTOM'],
+    '图片位置要有 AUTO 与四向；AUTO 才能做到「竖版在上、横版在右」');
+  const tpl70 = S.compCardTemplateSchema.parse({});
+  assert.equal(tpl70.preset, 'CLASSIC', '默认版式');
+  assert.equal(tpl70.photoRatio, 0.55, '默认图片占比');
+  assert.equal(tpl70.photoSide, 'AUTO', '默认自动');
+  assert.equal(tpl70.thumbCount, 3, '经典版默认叠三张缩略图');
+  assert.equal(tpl70.background, null, '默认不覆盖底色，跟随版式自带色');
+  assert.equal(S.compCardTemplateSchema.safeParse({ photoRatio: 0.95 }).success, false,
+    '图片占比超过 72% 会把信息栏挤没，要拦住');
+  assert.equal(S.compCardTemplateSchema.safeParse({ photoRatio: 0.1 }).success, false,
+    '图片占比太小图就看不清，要拦住');
+  assert.equal(S.compCardTemplateSchema.safeParse({ background: 'blue' }).success, false,
+    '颜色只收 #RRGGBB，不然 canvas 会静默画成黑色');
+  assert.equal(S.compCardTemplateSchema.safeParse({ photoSide: 'MIDDLE' }).success, false);
+  assert.equal(S.compCardTemplateSchema.safeParse({ foo: 1 }).success, false,
+    'strict：多余字段直接拒绝，避免存进没人读的键');
+
+  // 70.2 端点与客户端：全局一份模板，读写入库而不是存浏览器
+  assert.ok(read('packages/shared/src/api/endpoints.ts')
+    .includes("compCardTemplate: '/admin/kol/comp-card-template'"), '模卡模板端点');
+  const client70 = read('packages/shared/src/api/client.ts');
+  assert.ok(/compCardTemplate: \{[\s\S]{0,200}?save:/.test(client70),
+    '客户端要有「读」与「存」两个方法，模板要跟着账号走而不是跟着这台电脑');
+
+  // 70.3 服务端：读接口走读权限、存接口过 schema、脏数据回落默认
+  const kol70 = read('apps/server/src/modules/kol.module.ts');
+  assert.ok(kol70.includes("const COMP_CARD_TEMPLATE_KEY = 'kol_comp_card_template'"), '模板存 app_settings');
+  assert.ok(kol70.includes("admin.get('/comp-card-template', read"), '读模板只要有读权限');
+  assert.ok(kol70.includes("admin.put('/comp-card-template', write"), '存模板要写权限');
+  assert.ok(kol70.includes('validateBody(compCardTemplateSchema)'), '存模板要过一次 schema');
+  assert.ok(kol70.includes('compCardTemplateSchema.parse({})'),
+    '库里存了脏 JSON 时回落默认，不能整页报错');
+  assert.ok(/ON DUPLICATE KEY UPDATE/.test(kol70), 'app_settings 用 upsert，第一次存要能插进去');
+
+  // 70.4 渲染器：横版默认信息在左、图片在右
+  const comp70 = read('apps/admin/src/utils/compCard.ts');
+  assert.ok(comp70.includes('function resolveSide('), '图片位置要经 resolveSide 解析');
+  assert.ok(comp70.includes("if (raw === 'AUTO') return portrait ? 'TOP' : 'RIGHT';"),
+    'AUTO 的语义：竖版图片在上、横版图片在右（信息栏在左，符合从左往右读）');
+  assert.ok(comp70.includes('const layoutPanel = (w: number): PanelLayout'),
+    '信息栏要先算高度再画，横版才能垂直居中');
+  assert.ok(comp70.includes('const rectsOf = ()'), '图区/信息区按 photoSide 切');
+  assert.ok(comp70.includes('export const DEFAULT_COMP_CARD_TEMPLATE'), '前端要有一份默认值');
+  assert.ok(comp70.includes('const layoutPanel = (w: number): PanelLayout'), '');
+  assert.ok(/photoRatio:\s*0\.55/.test(comp70) && /preset:\s*'CLASSIC'/.test(comp70)
+    && /thumbCount:\s*3/.test(comp70),
+  '前端默认值必须与 schema 的 .default() 一致，否则首屏预览与保存后不一样');
+  assert.ok(comp70.includes('ctx.clip()'), '信息栏内容要裁进栏内，横版才不会糊到图上');
+
+  // 70.4b 设计器形式的自定义版式
+  const card70 = read('packages/shared/src/schemas/compCard.ts');
+  assert.ok(card70.includes('COMP_CARD_BLOCKS'), '模卡区块类型要单独定义，不复用海报那一套');
+  assert.ok(card70.includes('export function compCardLayoutPresetOf'), '每个预设都要能给出一份可编辑的版式');
+  assert.ok(card70.includes('const PRESET_FONT_SIZE'), '预设必须给死字号');
+  assert.ok(card70.includes('blocks: withFontSizes(base)'),
+    '没写字号的区块要补默认字号：渲染器在缺 fontSize 时按块高自适应，备注块会被画成大标题');
+  const cardRender70 = read('apps/admin/src/utils/compCard.ts');
+  assert.ok(cardRender70.includes('export async function renderCompCardLayout'), '自定义版式要有独立渲染器');
+  assert.ok(cardRender70.includes('export async function exportCompCardLayout'), '自定义版式要能直接导出');
+  assert.ok(cardRender70.includes('function fitLayoutOf'), '换尺寸按设计画布等比映射');
+  const designer70 = read('apps/admin/src/components/CompCardDesigner.vue');
+  assert.ok(designer70.includes('@click.stop'), '区块要吞掉 click：否则画布的取消选择会立刻把刚选中的清掉');
+  assert.ok(designer70.includes('if (!dragMoved)'), '只有真的移动过才压历史，单纯点一下不该占撤销名额');
+  assert.ok(designer70.includes('renderCompCardLayout'), '设计器预览走真实渲染器，所见即所导');
+
+  // 70.5 达人页：左右两栏、一屏看全、控件齐全
+  const profiles70 = read('apps/admin/src/views/kol/KolProfilesView.vue');
+  assert.ok(profiles70.includes('min(1180px, 96vw)'), '模卡弹窗要宽到能并排放预览与选项');
+  assert.ok(profiles70.includes('flex flex-col gap-4 sm:flex-row'),
+    '用 flex 而不是栅格断点：栅格在小窗会突然堆叠成上下，正是原来的问题');
+  assert.ok(profiles70.includes('sm:w-[380px]'), '右栏定宽，左栏吃掉剩余宽度');
+  assert.ok(profiles70.includes('sm:max-h-[70vh]'), '右栏内部滚动，弹窗本身不再加长');
+  assert.ok(profiles70.includes('const compTpl = ref<CompCardTemplatePayload>'), '页面持有模板状态');
+  assert.ok(profiles70.includes('saveCompTemplate'), '要能把当前设置存成默认');
+  assert.ok(profiles70.includes('el-slider') && profiles70.includes('el-color-picker'),
+    '图片占比用滑块、配色用取色器，才是「看得见变化」的调节方式');
+  assert.ok(profiles70.includes('template: compTpl.value'),
+    '预览与下载都要吃同一份模板，否则改了设置下载出来的还是老样子');
+
+  // 70.6 品牌弹窗：从一行挤四个输入框改成卡片列表
+  const brands70 = read('apps/admin/src/views/kol/KolBrandsView.vue');
+  assert.ok(brands70.includes('min(720px, 96vw)'), '品牌弹窗要加宽');
+  assert.ok(brands70.includes('max-h-[72vh]'), '对接人多时弹窗内部滚动');
+  assert.ok(brands70.includes('还没有对接人，可点右上角「+ 添加」'),
+    '没有对接人时要有空态提示，否则看不出还能加');
+}
+
+console.log(`VERIFY_OK: 70 组断言通过（角色边界/导入/Mock/三块图区/模特独立建档/时段冲突/枚举对齐/邀请码/多名额/手机号移除/会员授予/图片上传/乱码修复/图片诊断/编辑弹窗回填/调账一步化/重置密码/3001修复/改密与强制改密/退款资金链与协议与限流/投票开放与状态回填/投票解耦与流水与报名展示/海报导出与二维码配置/网站与客服二维码/海报标题配置/前台双 Tab 与截止只读/优惠券/积分化与协议同意/注册隐藏与退款场次与权限日志/手动录入与后台易用性/后台整体优化/下拉选人与默认值与时段名额与导出/赠送积分/报名来源与退款渠道/投票图片灯箱/人工报名门槛/模特身高三围会员可见/场景库/会话延长与无操作提示/列表行内门槛与客户端票数手动刷新/投票直接关联模特与全系统去会员诱导/投票结果缩略图与名额名单弹窗/后台自助改密/场次模特照片取自模特库/海报设计器与版式持久化/双模特各自照片与服装/部署打包路径/工程化与真分页/昵称必显/幂等重放与冲突详情透传/普通用户待支付流程/近期排序与游客信息隐藏/取消后收款拦截与线下退款提示/每场人数比/海报多配色与设计器工作台/场次高度自适应与溢出修复/文字排版与效果与锁定及三栏布局/后台取消不受取消窗口限制/同场次内更换时间段/记住账号密码/已结束场次展示状态/驾驶舱代拍容量与下拉瘦身/后台列表图片可放大/KOL商务分区/KOL图表与链接与凭证与导入导出/模卡与海报尺寸与达人照片墙；DDL ${tables.length} 表 / 种子 ${seedTables.length} 表一致；双端能力名对齐`);

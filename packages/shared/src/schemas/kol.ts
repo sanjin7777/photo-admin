@@ -16,6 +16,7 @@ import {
   KOL_SETTLE_MODES,
   KOL_SETTLEMENT_STATUSES,
 } from '../enums';
+import { compCardLayoutSchema } from './compCard';
 import { centSchema, dateRangeSchema, idSchema, pageQuerySchema, reasonSchema } from './common';
 
 /** 万分比：0 = 不抽成（合法配置），10000 = 全抽 */
@@ -66,6 +67,14 @@ export const kolProfileSchema = z
     realName: z.string().trim().max(64).nullable().optional(),
     phone: z.string().trim().max(32).nullable().optional(),
     avatarUrl: z.string().trim().max(512).nullable().optional(),
+    /**
+     * 达人照片墙（最多 6 张）。
+     *
+     * 单独存一个数组而不是只留头像，是因为模卡导出要用多张：主图 + 其余几张拼成版式。
+     * 头像仍保留（取 photoUrls[0] 作封面），老数据只有 avatarUrl 时按单张处理。
+     */
+    photoUrls: z.array(z.string().trim().min(1).max(512)).max(6).optional(),
+
     socials: z.array(socialLinkSchema).max(10).default([]),
     /** null = 未设置；建单时若档案未设置就必须显式填 */
     defaultCommissionBps: commissionBpsSchema.nullable().optional(),
@@ -266,6 +275,59 @@ export const kolOrderImportCommitSchema = z
   })
   .strict();
 export type KolOrderImportCommitPayload = z.infer<typeof kolOrderImportCommitSchema>;
+
+/* ---------------- 模卡模板 ---------------- */
+
+/**
+ * 模卡模板：把「版式 + 几个可调项」存起来，导出时不必每次重调。
+ *
+ * 为什么不直接把模卡做成海报那种自由拖拽：
+ * 模卡的信息是「一个人」的固定几行（名字/数据/社交/联系/备注），自由摆放很快会排得比自动版式更丑，
+ * 真正需要调的是「图占多大、信息在哪一侧、配色与字号」，所以这里做成**受约束的模板**。
+ * 真要自由排版的场景用场次海报（那套区块坐标存库，已是完整设计器）。
+ */
+export const COMP_CARD_PRESETS = ['CLASSIC', 'MAGAZINE', 'GRID'] as const;
+export type CompCardPreset = (typeof COMP_CARD_PRESETS)[number];
+
+export const COMP_CARD_SIDES = ['AUTO', 'LEFT', 'RIGHT', 'TOP', 'BOTTOM'] as const;
+export type CompCardSide = (typeof COMP_CARD_SIDES)[number];
+
+/** `#0b0d12` 这类 6 位十六进制；模板里只允许纯色，渐变交给版式自己 */
+const hexColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/, '请填写 #RRGGBB 形式的颜色');
+
+export const compCardTemplateSchema = z
+  .object({
+    preset: z.enum(COMP_CARD_PRESETS).default('CLASSIC'),
+    /** 图片区占比：竖版是高度占比、横版是宽度占比 */
+    photoRatio: z.number().min(0.35).max(0.72).default(0.55),
+    /** 图片位置；AUTO = 竖版在上、横版在右 */
+    photoSide: z.enum(COMP_CARD_SIDES).default('AUTO'),
+    align: z.enum(['LEFT', 'CENTER']).default('LEFT'),
+    background: hexColorSchema.nullable().default(null),
+    accent: hexColorSchema.nullable().default(null),
+    showBrand: z.boolean().default(true),
+    showStats: z.boolean().default(true),
+    showSocials: z.boolean().default(true),
+    showContact: z.boolean().default(true),
+    showNote: z.boolean().default(true),
+    /** 经典版竖图右下角叠几张缩略图（0 即不叠） */
+    thumbCount: z.number().int().min(0).max(3).default(3),
+    /**
+     * 自己排版（设计器画出来的版式），竖版与横版各存一份。
+     *
+     * 存在模板里而不是按达人各存一套：模卡是**对外统一物料**，
+     * 品牌方看到的版式应当一致；个别场合要改，导出弹窗里临时调即可。
+     */
+    layouts: z
+      .object({
+        portrait: compCardLayoutSchema.nullable(),
+        landscape: compCardLayoutSchema.nullable(),
+      })
+      .default({ portrait: null, landscape: null }),
+  })
+  .strict();
+
+export type CompCardTemplatePayload = z.infer<typeof compCardTemplateSchema>;
 
 /* ---------------- 导出 ---------------- */
 

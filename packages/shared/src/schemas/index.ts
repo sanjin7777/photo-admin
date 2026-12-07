@@ -15,4 +15,5 @@ export * from './invite';
 export * from './settings';
 export * from './coupon';
 export * from './poster';
+export * from './compCard';
 export * from './kol';

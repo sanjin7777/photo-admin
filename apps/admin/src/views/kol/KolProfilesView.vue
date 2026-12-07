@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
-import type { KolModelOptionDto, KolProfileDto, KolSocialLinkDto } from '@photo/shared';
+import { POSTER_SIZES, posterSizeOf, type KolModelOptionDto, type KolProfileDto, type KolSocialLinkDto } from '@photo/shared';
 import { api } from '../../api';
 import { useSessionStore } from '../../stores/session';
 import { useUiStore } from '../../stores/ui';
@@ -8,6 +8,25 @@ import ResponsiveTable, { type TableColumn } from '../../components/ResponsiveTa
 import ImageThumb from '../../components/ImageThumb.vue';
 import ImageUploader from '../../components/ImageUploader.vue';
 import { bpsText, money } from '../../utils/money';
+import {
+  COMP_CARD_PRESETS,
+  COMP_CARD_PRESET_META,
+  DEFAULT_COMP_CARD_TEMPLATE,
+  exportCompCard,
+  exportCompCardLayout,
+  renderCompCard,
+  renderCompCardLayout,
+  type CompCardPreset,
+  type CompCardTemplatePayload,
+} from '../../utils/compCard';
+import {
+  COMP_CARD_LAYOUT_PRESET_META,
+  compCardLayoutPresetOf,
+  platformLabel,
+  type CompCardLayoutDto,
+  type CompCardOrientation,
+} from '@photo/shared';
+import CompCardDesigner from '../../components/CompCardDesigner.vue';
 import { SOCIAL_PLATFORM } from '../../utils/labels';
 import {
   KOL_PROFILE_STATUS,
@@ -102,6 +121,11 @@ const form = reactive({
   realName: '',
   phone: '',
   avatarUrl: '' as string,
+  /**
+   * 照片墙（≤6）。`avatarUrl` 始终等于第一张——列表、商单、审计里到处在用头像，
+   * 让它跟照片分开维护迟早会出现「列表还是旧头像」的错觉。
+   */
+  photoUrls: [] as string[],
   socials: [] as SocialForm[],
   /** 界面上按百分比填（30 表示 30%），保存时乘 100 存万分比 */
   commissionPercent: null as number | null,
@@ -113,12 +137,16 @@ const form = reactive({
 });
 
 /**
- * ImageUploader 收的是 string[]，档案只存一张头像，用 computed 包一层做单值映射。
- * 不直接在模板里写数组字面量：那样每次渲染都是新数组，上传组件内部 watch 会反复触发。
+ * ImageUploader 收的是 string[]，档案存 photoUrls。
+ * 写入时同步 avatarUrl = 第一张：上传组件内部按数组引用比较，
+ * 所以在模板里写字面量数组会让它反复触发，必须走这个 computed。
  */
-const avatarList = computed<string[]>({
-  get: () => (form.avatarUrl ? [form.avatarUrl] : []),
-  set: (v) => { form.avatarUrl = v[0] ?? ''; },
+const photoList = computed<string[]>({
+  get: () => form.photoUrls,
+  set: (v) => {
+    form.photoUrls = v;
+    form.avatarUrl = v[0] ?? '';
+  },
 });
 
 /** 把 30 换算成「公司留 30%，达人拿 70%」这种一眼能懂的话，避免把比例填反 */
@@ -146,6 +174,7 @@ function resetForm(): void {
   form.realName = '';
   form.phone = '';
   form.avatarUrl = '';
+  form.photoUrls = [];
   form.socials = [{ platform: 'XIAOHONGSHU', account: '', url: '' }];
   form.commissionPercent = null;
   form.settleMode = 'PERSONAL';
@@ -169,6 +198,10 @@ function openEdit(k: KolProfileDto): void {
   form.realName = k.realName ?? '';
   form.phone = k.phone ?? '';
   form.avatarUrl = k.avatarUrl ?? '';
+  // 老档案只有头像：按单张兜底，进编辑页能看到那张图而不是空照片墙
+  form.photoUrls = k.photoUrls?.length
+    ? [...k.photoUrls]
+    : (k.avatarUrl ? [k.avatarUrl] : []);
   form.socials = k.socials.length
     ? k.socials.map((s) => ({ platform: s.platform, account: s.account, url: s.url ?? '' }))
     : [{ platform: 'XIAOHONGSHU', account: '', url: '' }];
@@ -192,6 +225,10 @@ function applyModelOption(id: string): void {
   form.nickname = m.nickname;
   form.realName = m.realName ?? '';
   form.avatarUrl = m.avatarUrl ?? '';
+  // 模特库那边是整组照片，带入时全部复制：模卡要拼版，只有头像不够用
+  form.photoUrls = m.photoUrls?.length
+    ? [...m.photoUrls]
+    : (m.avatarUrl ? [m.avatarUrl] : []);
   form.socials = m.socials.length
     ? m.socials.map((s) => ({ platform: s.platform, account: s.account, url: s.url ?? '' }))
     : [{ platform: 'XIAOHONGSHU', account: '', url: '' }];
@@ -222,6 +259,7 @@ async function save(): Promise<void> {
     realName: form.realName.trim() || null,
     phone: form.phone.trim() || null,
     avatarUrl: form.avatarUrl.trim() || null,
+    photoUrls: form.photoUrls.filter(Boolean),
     socials,
     defaultCommissionBps:
       form.commissionPercent === null ? null : Math.round(form.commissionPercent * 100),
@@ -260,7 +298,179 @@ async function remove(k: KolProfileDto): Promise<void> {
   }
 }
 
-onMounted(load);
+/* ---------------- 模卡导出 ---------------- */
+const compOpen = ref(false);
+const compTarget = ref<KolProfileDto | null>(null);
+/** 模板（图片占比、图在哪一侧、配色、显示哪些行），全局一份，进页面时读出来 */
+const compTpl = ref<CompCardTemplatePayload>({ ...DEFAULT_COMP_CARD_TEMPLATE });
+const compPreset = ref<CompCardPreset>('CLASSIC');
+const compSize = ref<string>('PORTRAIT');
+const compTitle = ref('');
+const compContact = ref('');
+const compNote = ref('');
+const compPreview = ref('');
+const compBusy = ref(false);
+const compSaving = ref(false);
+/** 取色器预设：深色底 + 几档常用主色，省得每次手动输 #RRGGBB */
+const COMP_COLORS = ['#0b0d12', '#151922', '#1f2937', '#f5f5f4', '#ffffff', '#f43f5e', '#3b82f6', '#d4a017'];
+
+/* ---- 自己排版（设计器） ---- */
+const designerOpen = ref(false);
+/** 本次导出是否用自定义版式；默认按模板里有没有版式自动决定 */
+const compUseCustom = ref(false);
+/** 竖版 / 横版各一份；跟模板一起存，重新打开弹窗还在 */
+const compLayouts = ref<{ portrait: CompCardLayoutDto | null; landscape: CompCardLayoutDto | null }>({
+  portrait: null,
+  landscape: null,
+});
+
+/** 当前尺寸属于哪个方向：决定读哪一份版式 */
+const compOrientation = computed<CompCardOrientation>(() =>
+  posterSizeOf(compSize.value).orientation === 'landscape' ? 'landscape' : 'portrait',
+);
+
+const compLayout = computed<CompCardLayoutDto | null>(() => compLayouts.value[compOrientation.value]);
+
+/** 真正渲染时是否走自定义版式（开关打开且这个方向真有一份） */
+const useCustomLayout = computed(() => compUseCustom.value && compLayout.value !== null);
+
+/** 打开设计器：当前方向还没有版式就按经典版起一份，所见即所改 */
+function openDesigner(): void {
+  if (!compLayouts.value[compOrientation.value]) {
+    compLayouts.value[compOrientation.value] = compCardLayoutPresetOf('CLASSIC', compOrientation.value);
+  }
+  compUseCustom.value = true;
+  designerOpen.value = true;
+}
+
+function onDesignerSave(next: { portrait: CompCardLayoutDto | null; landscape: CompCardLayoutDto | null }): void {
+  compLayouts.value = { ...next };
+  compUseCustom.value = next[compOrientation.value] !== null;
+  designerOpen.value = false;
+  void refreshCompPreview();
+}
+
+/** 读全局模卡模板；读失败就用内置默认值，不打扰用户 */
+async function loadCompTemplate(): Promise<void> {
+  try {
+    compTpl.value = await api.admin.kol.compCardTemplate.get();
+    compPreset.value = compTpl.value.preset;
+    compLayouts.value = { ...compTpl.value.layouts };
+  } catch {
+    compTpl.value = { ...DEFAULT_COMP_CARD_TEMPLATE };
+  }
+}
+
+/** 把当前这套设置存成默认模板，下次打开（含别人打开）就是这套 */
+async function saveCompTemplate(): Promise<void> {
+  compSaving.value = true;
+  try {
+    compTpl.value = await api.admin.kol.compCardTemplate.save({
+      ...compTpl.value,
+      preset: compPreset.value,
+      layouts: compLayouts.value,
+    });
+    ui.notify('已保存为默认模卡模板', 'success');
+  } catch (err) {
+    ui.notify(err instanceof Error ? err.message : '保存模板失败，请重试', 'error');
+  } finally {
+    compSaving.value = false;
+  }
+}
+
+/** 只画一张小预览图（用真实尺寸的 1/2），够看清排版又不至于每次输入都卡一下 */
+async function refreshCompPreview(): Promise<void> {
+  const p = compTarget.value;
+  if (!p) return;
+  compBusy.value = true;
+  try {
+    const canvas = useCustomLayout.value && compLayout.value
+      ? await renderCompCardLayout({
+          profile: p,
+          layout: compLayout.value,
+          size: compSize.value,
+          brandTitle: null,
+          title: compTitle.value.trim() || null,
+          contact: compContact.value.trim() || null,
+          note: compNote.value.trim() || null,
+          platformLabel,
+        })
+      : await renderCompCard({
+          profile: p,
+          size: compSize.value,
+          preset: compPreset.value,
+          template: compTpl.value,
+          brandTitle: null,
+          title: compTitle.value.trim() || null,
+          contact: compContact.value.trim() || null,
+          note: compNote.value.trim() || null,
+        });
+    // 预览缩到 720 宽，避免 1920×1080 的 dataURL 撑爆弹窗
+    const thumb = document.createElement('canvas');
+    const scale = Math.min(1, 720 / canvas.width);
+    thumb.width = Math.round(canvas.width * scale);
+    thumb.height = Math.round(canvas.height * scale);
+    thumb.getContext('2d')?.drawImage(canvas, 0, 0, thumb.width, thumb.height);
+    compPreview.value = thumb.toDataURL('image/png');
+  } catch {
+    compPreview.value = '';
+  } finally {
+    compBusy.value = false;
+  }
+}
+
+function openComp(k: KolProfileDto): void {
+  compTarget.value = k;
+  compPreset.value = compTpl.value.preset;
+  compSize.value = 'PORTRAIT';
+  compLayouts.value = { ...compTpl.value.layouts };
+  compUseCustom.value = compTpl.value.layouts.portrait !== null;
+  compTitle.value = k.nickname;
+  compContact.value = [k.phone, k.realName ? `真名 ${k.realName}` : ''].filter(Boolean).join(' · ');
+  compNote.value = k.note ?? '';
+  compOpen.value = true;
+  void refreshCompPreview();
+}
+
+async function downloadComp(): Promise<void> {
+  const p = compTarget.value;
+  if (!p) return;
+  try {
+    if (useCustomLayout.value && compLayout.value) {
+      await exportCompCardLayout(
+        {
+          profile: p,
+          layout: compLayout.value,
+          size: compSize.value,
+          brandTitle: null,
+          title: compTitle.value.trim() || null,
+          contact: compContact.value.trim() || null,
+          note: compNote.value.trim() || null,
+          platformLabel,
+        },
+        '自己排版',
+      );
+    } else {
+      await exportCompCard({
+        profile: p,
+        size: compSize.value,
+        preset: compPreset.value,
+        template: compTpl.value,
+        brandTitle: null,
+        title: compTitle.value.trim() || null,
+        contact: compContact.value.trim() || null,
+        note: compNote.value.trim() || null,
+      });
+    }
+    ui.notify('模卡已导出', 'success');
+  } catch (err) {
+    ui.notify(err instanceof Error ? err.message : '模卡导出失败，请重试', 'error');
+  }
+}
+
+onMounted(async () => {
+  await Promise.all([load(), loadCompTemplate()]);
+});
 </script>
 
 <template>
@@ -285,7 +495,8 @@ onMounted(load);
         <template #cell="{ row, column }">
           <template v-if="column.key === 'nickname'">
             <div class="flex items-center gap-2">
-              <ImageThumb :urls="row.raw.avatarUrl ? [row.raw.avatarUrl as string] : []"
+              <ImageThumb
+                :urls="((row.raw as KolProfileDto).photoUrls?.length ? (row.raw as KolProfileDto).photoUrls : ((row.raw as KolProfileDto).avatarUrl ? [(row.raw as KolProfileDto).avatarUrl as string] : []))"
                 size-class="h-8 w-8 rounded-full" fallback="无" />
               <div class="min-w-0">
                 <p class="truncate font-medium text-slate-800">{{ row.nickname }}</p>
@@ -308,6 +519,7 @@ onMounted(load);
           </template>
           <template v-else-if="column.key === 'actions'">
             <div class="flex gap-1">
+              <el-button size="small" text @click="openComp(row.raw as KolProfileDto)">模卡</el-button>
               <el-button size="small" text @click="openEdit(row.raw as KolProfileDto)">编辑</el-button>
               <el-button size="small" text type="danger" @click="remove(row.raw as KolProfileDto)">删除</el-button>
             </div>
@@ -357,8 +569,9 @@ onMounted(load);
         </div>
 
         <div class="mt-3">
-          <span class="mb-1 block text-xs text-slate-500">头像</span>
-          <ImageUploader v-model="avatarList" :max="1" cover-hint="" />
+          <span class="mb-1 block text-xs text-slate-500">达人照片（最多 6 张，第一张作封面）</span>
+          <ImageUploader v-model="photoList" :max="6" cover-hint="" />
+          <p class="mt-1 text-xs text-slate-400">模卡导出会用到这里的全部照片：1 张出大图版，3 张以上能用多图版拼版。</p>
         </div>
 
         <p class="mt-4 mb-2 border-l-2 border-blue-500 pl-2 text-xs font-medium text-slate-600">社交账号</p>
@@ -419,6 +632,186 @@ onMounted(load);
           <el-button type="primary" :loading="saving" @click="save">保存</el-button>
         </div>
       </template>
+    </el-dialog>
+
+    <!--
+      模卡导出：左边预览、右边设置（与场次海报导出弹窗同一套左右结构）。
+      用 flex 而不是 md:grid —— 后台常在小窗/缩放下操作，md 断点一破就变成上下堆叠，
+      预览和设置分屏看不到彼此的变化，正是这个弹窗最初的问题。
+    -->
+    <el-dialog v-model="compOpen" title="导出达人模卡" width="min(1180px, 96vw)" top="4vh" class="comp-card-dialog">
+      <div class="flex flex-col gap-4 sm:flex-row">
+        <div class="min-w-0 flex-1">
+          <div v-loading="compBusy" class="flex min-h-[320px] items-center justify-center rounded-lg bg-slate-100 p-3">
+            <img v-if="compPreview" :src="compPreview" alt="模卡预览" class="max-h-[68vh] max-w-full rounded shadow" />
+            <p v-else class="text-xs text-slate-500">正在生成预览…</p>
+          </div>
+          <p class="mt-2 text-xs text-slate-400">
+            预览为缩略图，导出的是原尺寸 PNG。模卡在前端合成，直接下载，不占服务器存储。
+          </p>
+        </div>
+
+        <div class="w-full shrink-0 space-y-3 overflow-y-auto pr-1 sm:w-[380px] sm:max-h-[70vh]">
+          <div>
+            <div class="mb-1.5 flex items-center justify-between">
+              <p class="text-xs font-medium text-slate-600">版式</p>
+              <el-tag v-if="useCustomLayout" size="small" type="success" effect="plain">自己排版</el-tag>
+            </div>
+            <div class="grid grid-cols-3 gap-1.5" :class="useCustomLayout ? 'opacity-50' : ''">
+              <button v-for="p in COMP_CARD_PRESETS" :key="p" type="button"
+                class="rounded-lg border px-1.5 py-2 text-center transition"
+                :class="compPreset === p && !useCustomLayout ? 'border-blue-500 bg-blue-50 ring-2 ring-blue-500/15' : 'border-slate-200 hover:border-slate-300'"
+                :title="COMP_CARD_PRESET_META[p].hint"
+                @click="compPreset = p; compUseCustom = false; refreshCompPreview()">
+                <span class="block text-xs font-medium text-slate-900">{{ COMP_CARD_PRESET_META[p].label }}</span>
+              </button>
+            </div>
+            <p class="mt-1 text-[11px] leading-4 text-slate-500">
+              {{ useCustomLayout ? '当前用自己排的版式，切回预设会丢掉版式里的改动（已保存的版式仍在）。' : COMP_CARD_PRESET_META[compPreset].hint }}
+            </p>
+
+            <div class="mt-2 flex items-center gap-2 rounded-lg border border-dashed border-slate-300 p-2">
+              <div class="min-w-0 flex-1">
+                <p class="text-xs font-medium text-slate-700">自己排版</p>
+                <p class="text-[11px] leading-4 text-slate-500">
+                  像海报一样拖区块：位置、字号、配色都能改，竖版横版各存一份。
+                  <span v-if="compLayout" class="text-emerald-600">当前方向已有一份版式。</span>
+                </p>
+              </div>
+              <el-button size="small" type="primary" plain @click="openDesigner">
+                {{ compLayout ? '编辑版式' : '开始排版' }}
+              </el-button>
+            </div>
+            <p v-if="compLayout" class="mt-1 flex items-center gap-2 text-[11px] text-slate-500">
+              <el-switch :model-value="compUseCustom" size="small" @change="compUseCustom = Boolean($event); refreshCompPreview()" />
+              导出时使用这份版式（关掉则回到上面的预设）
+            </p>
+          </div>
+
+          <label class="block">
+            <span class="mb-1 block text-xs text-slate-500">尺寸 / 横竖版</span>
+            <el-select v-model="compSize" class="w-full" @change="refreshCompPreview()">
+              <el-option v-for="s in POSTER_SIZES" :key="s.key" :label="s.label" :value="s.key" />
+            </el-select>
+          </label>
+
+          <div class="rounded-lg border border-slate-200 p-2.5">
+            <p class="mb-2 text-xs font-medium text-slate-600">排版</p>
+            <div class="space-y-2.5">
+              <label class="block">
+                <span class="mb-1 flex items-center justify-between text-xs text-slate-500">
+                  <span>图片占比</span>
+                  <span class="tabular-nums text-slate-400">{{ Math.round(compTpl.photoRatio * 100) }}%</span>
+                </span>
+                <el-slider v-model="compTpl.photoRatio" :min="0.35" :max="0.72" :step="0.01"
+                  :show-tooltip="false" size="small" @change="refreshCompPreview()" />
+              </label>
+              <label class="block">
+                <span class="mb-1 block text-xs text-slate-500">图片位置</span>
+                <el-select v-model="compTpl.photoSide" class="w-full" size="small" @change="refreshCompPreview()">
+                  <el-option label="自动（竖版在上 / 横版在右）" value="AUTO" />
+                  <el-option label="上方" value="TOP" />
+                  <el-option label="下方" value="BOTTOM" />
+                  <el-option label="左侧" value="LEFT" />
+                  <el-option label="右侧" value="RIGHT" />
+                </el-select>
+              </label>
+              <div class="flex items-center justify-between">
+                <span class="text-xs text-slate-500">信息对齐</span>
+                <el-radio-group v-model="compTpl.align" size="small" @change="refreshCompPreview()">
+                  <el-radio-button value="LEFT">左对齐</el-radio-button>
+                  <el-radio-button value="CENTER">居中</el-radio-button>
+                </el-radio-group>
+              </div>
+              <label v-if="compPreset === 'CLASSIC'" class="flex items-center justify-between">
+                <span class="text-xs text-slate-500">缩略图数量</span>
+                <el-select v-model="compTpl.thumbCount" size="small" class="w-[92px]" @change="refreshCompPreview()">
+                  <el-option v-for="n in 4" :key="n - 1" :label="`${n - 1} 张`" :value="n - 1" />
+                </el-select>
+              </label>
+            </div>
+          </div>
+
+          <div class="rounded-lg border border-slate-200 p-2.5">
+            <p class="mb-2 text-xs font-medium text-slate-600">配色</p>
+            <div class="flex items-center gap-3">
+              <label class="flex items-center gap-1.5 text-xs text-slate-500">
+                底色
+                <el-color-picker v-model="compTpl.background" size="small" :predefine="COMP_COLORS"
+                  @change="refreshCompPreview()" />
+              </label>
+              <label class="flex items-center gap-1.5 text-xs text-slate-500">
+                主色
+                <el-color-picker v-model="compTpl.accent" size="small" :predefine="COMP_COLORS"
+                  @change="refreshCompPreview()" />
+              </label>
+              <el-button link size="small" @click="compTpl.background = null; compTpl.accent = null; refreshCompPreview()">
+                恢复默认
+              </el-button>
+            </div>
+          </div>
+
+          <div class="rounded-lg border border-slate-200 p-2.5">
+            <p class="mb-1.5 text-xs font-medium text-slate-600">显示哪些信息</p>
+            <div class="grid grid-cols-2 gap-x-2 gap-y-1">
+              <el-checkbox v-model="compTpl.showBrand" size="small" @change="refreshCompPreview()">品牌名</el-checkbox>
+              <el-checkbox v-model="compTpl.showStats" size="small" @change="refreshCompPreview()">身高三围</el-checkbox>
+              <el-checkbox v-model="compTpl.showSocials" size="small" @change="refreshCompPreview()">社交账号</el-checkbox>
+              <el-checkbox v-model="compTpl.showContact" size="small" @change="refreshCompPreview()">联系方式</el-checkbox>
+              <el-checkbox v-model="compTpl.showNote" size="small" @change="refreshCompPreview()">备注</el-checkbox>
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <label class="block">
+              <span class="mb-1 block text-xs text-slate-500">标题</span>
+              <el-input v-model="compTitle" placeholder="默认用达人昵称" maxlength="24" show-word-limit
+                @change="refreshCompPreview()" />
+            </label>
+            <label class="block">
+              <span class="mb-1 block text-xs text-slate-500">联系方式</span>
+              <el-input v-model="compContact" placeholder="手机 / 微信号，默认按档案拼" @change="refreshCompPreview()" />
+            </label>
+            <label class="block">
+              <span class="mb-1 block text-xs text-slate-500">补充说明</span>
+              <el-input v-model="compNote" type="textarea" :rows="2" maxlength="120" show-word-limit
+                placeholder="例如：可接受美妆/食品类合作" @change="refreshCompPreview()" />
+            </label>
+          </div>
+
+          <p class="rounded bg-slate-50 px-2.5 py-2 text-[11px] leading-5 text-slate-500">
+            照片取自达人档案（最多 6 张，第一张作封面）；身高与三围只有在档案关联了模特时才有值。
+            上面的排版与配色是这个分区共用的默认模板，点「保存为默认」后所有人打开都是这套。
+          </p>
+        </div>
+      </div>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <el-button :loading="compSaving" @click="saveCompTemplate">保存为默认</el-button>
+          <el-button @click="compOpen = false">关闭</el-button>
+          <el-button type="primary" @click="downloadComp">下载 PNG</el-button>
+        </div>
+      </template>
+    </el-dialog>
+
+    <!-- 模卡设计器：嵌一个弹窗，避免与模卡导出弹窗抢层级 -->
+    <el-dialog
+      v-model="designerOpen"
+      title="模卡设计器"
+      width="min(1280px, 96vw)"
+      top="3vh"
+      append-to-body
+      destroy-on-close
+      class="comp-designer-dialog"
+    >
+      <CompCardDesigner
+        v-if="compTarget"
+        :profile="compTarget"
+        :brand-title="null"
+        :initial="compLayouts"
+        @close="designerOpen = false"
+        @save="onDesignerSave"
+      />
     </el-dialog>
   </section>
 </template>

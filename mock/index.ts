@@ -480,7 +480,14 @@ const KOL_BRANDS: KolBrandDto[] = [
 const KOL_PROFILES: KolProfileDto[] = [
   {
     id: '1', modelId: null, nickname: '犬了个牙', realName: '演示达人', phone: '13900002222',
-    avatarUrl: null,
+    avatarUrl: '/admin/posters/poster-catspaw.jpg',
+    photoUrls: [
+      '/admin/posters/poster-catspaw.jpg',
+      '/admin/posters/poster-housekeeping.jpg',
+      '/admin/logo.jpg',
+    ],
+    heightCm: 168,
+    measurements: { bustCm: 84, waistCm: 62, hipCm: 90 },
     socials: [{ platform: 'XIAOHONGSHU', account: 'quanle', url: null }],
     defaultCommissionBps: 3000, settleMode: 'PERSONAL',
     bankInfo: '招商银行 6225****1234', taxNote: '个人劳务',
@@ -2132,6 +2139,7 @@ export async function mockHandler(req: IncomingMessage, res: ServerResponse): Pr
           platform: String(s.platform), account: s.handle, url: s.url ?? null,
         })),
         avatarUrl: m.photoUrls?.[0] ?? null,
+        photoUrls: [...(m.photoUrls ?? [])],
         importedKolId: KOL_PROFILES.find((p) => p.modelId === m.id)?.id ?? null,
       })));
       return;
@@ -2150,10 +2158,15 @@ export async function mockHandler(req: IncomingMessage, res: ServerResponse): Pr
       const nickname = kolStr(b.nickname).trim();
       if (!nickname) { fail(res, BIZ_CODES.INVALID_PARAM, '达人称谓不能为空'); return; }
       const stamp = KOL_NOW();
+      const photos = Array.isArray(b.photoUrls) ? (b.photoUrls as string[]) : [];
       const row: KolProfileDto = {
         id: String(KOL_PROFILE_SEQ++), modelId: kolStrOrNull(b.modelId), nickname,
         realName: kolStrOrNull(b.realName), phone: kolStrOrNull(b.phone),
-        avatarUrl: kolStrOrNull(b.avatarUrl), socials: kolArr(b.socials),
+        // 封面跟第一张照片走，与后端 INSERT 同口径
+        avatarUrl: photos[0] ?? kolStrOrNull(b.avatarUrl),
+        photoUrls: photos,
+        heightCm: null, measurements: null,
+        socials: kolArr(b.socials),
         defaultCommissionBps: kolNumOrNull(b.defaultCommissionBps),
         settleMode: (kolStr(b.settleMode, 'PERSONAL') === 'COMPANY' ? 'COMPANY' : 'PERSONAL'),
         bankInfo: kolStrOrNull(b.bankInfo), taxNote: kolStrOrNull(b.taxNote),
@@ -2182,6 +2195,11 @@ export async function mockHandler(req: IncomingMessage, res: ServerResponse): Pr
         if ('realName' in b) row.realName = kolStrOrNull(b.realName);
         if ('phone' in b) row.phone = kolStrOrNull(b.phone);
         if ('avatarUrl' in b) row.avatarUrl = kolStrOrNull(b.avatarUrl);
+        if ('photoUrls' in b) {
+          row.photoUrls = Array.isArray(b.photoUrls) ? (b.photoUrls as string[]) : [];
+          // 封面始终跟第一张走，避免只改照片不改头像造成列表与详情不一致
+          row.avatarUrl = row.photoUrls[0] ?? row.avatarUrl;
+        }
         if ('socials' in b) row.socials = kolArr(b.socials);
         if ('defaultCommissionBps' in b) row.defaultCommissionBps = kolNumOrNull(b.defaultCommissionBps);
         if ('settleMode' in b) row.settleMode = kolStr(b.settleMode) === 'COMPANY' ? 'COMPANY' : 'PERSONAL';

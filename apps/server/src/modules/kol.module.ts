@@ -30,6 +30,7 @@ import {
   KOL_ORDER_TRANSITIONS,
   KOL_SETTLEMENT_TRANSITIONS,
   canTransition,
+  compCardTemplateSchema,
   kolBrandListQuerySchema,
   kolBrandSchema,
   kolExportSchema,
@@ -60,6 +61,7 @@ import {
   sumSplits,
   type KolBrandPayload,
   type KolExportPayload,
+  type CompCardTemplatePayload,
   type KolOrderActionPayload,
   type KolOrderCreatePayload,
   type KolOrderImportCommitPayload,
@@ -125,6 +127,25 @@ const NOT_SETTLED_SQL = `NOT EXISTS (
 /** 商单 SELECT 片段（列表/详情共用，避免两处字段口径漂移） */
 const ORDER_SELECT = `SELECT o.*, (NOT (${NOT_SETTLED_SQL})) AS settled,
   (SELECT COUNT(*) FROM kol_publish_links l WHERE l.order_id = o.id) AS publish_link_count`;
+
+/** 模卡模板存 app_settings 的键（全局一份） */
+const COMP_CARD_TEMPLATE_KEY = 'kol_comp_card_template';
+
+/**
+ * 读模卡模板：脏数据一律降级为默认值。
+ * 模板只影响「导出好看不好看」，绝不能因为一条坏 JSON 让整个导出按钮点不动。
+ */
+function parseCompCardTemplate(raw: string | null): CompCardTemplatePayload {
+  if (raw) {
+    try {
+      const parsed = compCardTemplateSchema.safeParse(JSON.parse(raw) as unknown);
+      if (parsed.success) return parsed.data;
+    } catch {
+      /* 落到下面的默认值 */
+    }
+  }
+  return compCardTemplateSchema.parse({});
+}
 
 /** 当前本地自然月的 UTC 半开区间 `[start, end)` */
 function localMonthRange(now: Date = new Date()): { start: string; end: string } {
@@ -604,6 +625,30 @@ export function mountKol(app: Express): void {
   }));
 
   /* ==================================================================
+   * 模卡模板
+   *
+   * 全局一份，存 app_settings（键 kol_comp_card_template），
+   * 与海报版式同理：脏数据一律降级为默认模板，不让一条坏 JSON 把导出卡死。
+   * ================================================================== */
+  admin.get('/comp-card-template', read, asyncHandler(async (_req, res) => {
+    const [rows] = await pool.query<RowDataPacket[]>(
+      'SELECT setting_value FROM app_settings WHERE setting_key = ?',
+      [COMP_CARD_TEMPLATE_KEY],
+    );
+    sendOk(res, parseCompCardTemplate(rows[0]?.setting_value == null ? null : String(rows[0].setting_value)));
+  }));
+
+  admin.put('/comp-card-template', write, validateBody(compCardTemplateSchema), asyncHandler(async (req, res) => {
+    const payload = req.body as CompCardTemplatePayload;
+    await pool.execute(
+      `INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?)
+       ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
+      [COMP_CARD_TEMPLATE_KEY, JSON.stringify(payload)],
+    );
+    sendOk(res, payload);
+  }));
+
+  /* ==================================================================
    * 品牌
    * ================================================================== */
   admin.get('/brands', read, validateQuery(kolBrandListQuerySchema), asyncHandler(async (req, res) => {
@@ -740,12 +785,14 @@ export function mountKol(app: Express): void {
     const sensitive = canReadSensitive();
 
     const [rows] = await pool.execute<KolProfileRow[]>(
-      `SELECT p.*,
+      `SELECT p.*, mp.height_cm, mp.measurements_json,
               (SELECT COUNT(*) FROM kol_orders o
                 WHERE o.kol_id = p.id AND o.status <> 'CANCELLED') AS order_count,
               (SELECT COALESCE(SUM(o.net_amount_cent), 0) FROM kol_orders o
                 WHERE o.kol_id = p.id AND o.status = 'COMPLETED') AS net_total_cent
-         FROM kol_profiles p ${where}
+         FROM kol_profiles p
+         LEFT JOIN model_profiles mp ON mp.id = p.model_id
+         ${where}
         ORDER BY p.id DESC LIMIT ? OFFSET ?`,
       [...params, pageSize, offset],
     );
@@ -783,6 +830,7 @@ export function mountKol(app: Express): void {
         nickname: String(r.stage_name ?? ''),
         realName: null,
         avatarUrl: photos[0] ?? null,
+        photoUrls: photos,
         socials: asJsonArray(r.social_accounts).map((s) => ({
           // 模特库的字段名是 handle，KOL 侧统一叫 account，带入时改名
           platform: String(s.platform ?? ''),
@@ -796,12 +844,14 @@ export function mountKol(app: Express): void {
 
   admin.get('/profiles/:id', read, asyncHandler(async (req, res) => {
     const [rows] = await pool.execute<KolProfileRow[]>(
-      `SELECT p.*,
+      `SELECT p.*, mp.height_cm, mp.measurements_json,
               (SELECT COUNT(*) FROM kol_orders o
                 WHERE o.kol_id = p.id AND o.status <> 'CANCELLED') AS order_count,
               (SELECT COALESCE(SUM(o.net_amount_cent), 0) FROM kol_orders o
                 WHERE o.kol_id = p.id AND o.status = 'COMPLETED') AS net_total_cent
-         FROM kol_profiles p WHERE p.id = ? AND p.deleted_at IS NULL LIMIT 1`,
+         FROM kol_profiles p
+         LEFT JOIN model_profiles mp ON mp.id = p.model_id
+        WHERE p.id = ? AND p.deleted_at IS NULL LIMIT 1`,
       [req.params.id],
     );
     if (!rows[0]) throw new AppError(BIZ_CODES.RESOURCE_NOT_FOUND);
@@ -820,10 +870,13 @@ export function mountKol(app: Express): void {
     }
     const [result] = await pool.execute<ResultSetHeader>(
       `INSERT INTO kol_profiles
-         (model_id, nickname, real_name, phone, avatar_url, socials, default_commission_bps,
+         (model_id, nickname, real_name, phone, avatar_url, photo_urls, socials, default_commission_bps,
           settle_mode, bank_info, tax_note, status, note, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [b.modelId ?? null, b.nickname, b.realName ?? null, b.phone ?? null, b.avatarUrl ?? null,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [b.modelId ?? null, b.nickname, b.realName ?? null, b.phone ?? null,
+        // 封面始终跟第一张照片走：只传了 photoUrls 时不必再让调用方记得同步 avatarUrl
+        b.photoUrls?.[0] ?? b.avatarUrl ?? null,
+        b.photoUrls ? JSON.stringify(b.photoUrls) : null,
         JSON.stringify(b.socials ?? []), b.defaultCommissionBps ?? null,
         b.settleMode ?? 'PERSONAL', b.bankInfo ?? null, b.taxNote ?? null,
         b.status ?? 'ACTIVE', b.note ?? null, now, now],
@@ -853,6 +906,7 @@ export function mountKol(app: Express): void {
          real_name = COALESCE(?, real_name),
          phone = COALESCE(?, phone),
          avatar_url = COALESCE(?, avatar_url),
+         photo_urls = COALESCE(?, photo_urls),
          socials = COALESCE(?, socials),
          default_commission_bps = COALESCE(?, default_commission_bps),
          settle_mode = COALESCE(?, settle_mode),
@@ -863,7 +917,9 @@ export function mountKol(app: Express): void {
          updated_at = ?
        WHERE id = ?`,
       [b.modelId ?? null, b.nickname ?? null, b.realName ?? null, b.phone ?? null,
-        b.avatarUrl ?? null, b.socials ? JSON.stringify(b.socials) : null,
+        b.photoUrls?.[0] ?? b.avatarUrl ?? null,
+        b.photoUrls ? JSON.stringify(b.photoUrls) : null,
+        b.socials ? JSON.stringify(b.socials) : null,
         b.defaultCommissionBps ?? null, b.settleMode ?? null,
         b.bankInfo ?? null, b.taxNote ?? null,
         b.status ?? null, b.note ?? null, toSqlDateTime(), req.params.id],

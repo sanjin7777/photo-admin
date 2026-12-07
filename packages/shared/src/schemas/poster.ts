@@ -426,6 +426,164 @@ export function newTextBlock(id: string): PosterBlockDto {
   });
 }
 
+/* ==================================================================== */
+/*                        导出尺寸与横竖版                                */
+/* ==================================================================== */
+
+export type PosterOrientation = 'portrait' | 'landscape';
+
+export interface PosterSizeDef {
+  key: string;
+  label: string;
+  width: number;
+  height: number;
+  orientation: PosterOrientation;
+  /** 一句话说明用在哪，设计器尺寸下拉里直接显示 */
+  hint: string;
+}
+
+/**
+ * 可导出的尺寸。
+ *
+ * 竖版三种都**共用同一份 1080×1620 版式**，渲染时按比例缩放——
+ * 这样历史自定义版式（按 1080×1620 存的）不用迁移，也不会因为
+ * 换尺寸把用户手调的位置打乱。
+ *
+ * 横版不复用竖版：竖版是「上图下文」的纵向叙事，直接压扁到 16:9
+ * 会被挤成一条缝。横版另有一套横向版式（见 `landscapeLayoutOf`），
+ * 所以这里只有一个 1920×1080。
+ */
+export const POSTER_SIZES: readonly PosterSizeDef[] = [
+  {
+    key: 'PORTRAIT',
+    label: '竖版 2:3（1080×1620）',
+    width: 1080,
+    height: 1620,
+    orientation: 'portrait',
+    hint: '默认尺寸，微信/小红书竖屏图',
+  },
+  {
+    key: 'PORTRAIT_4_5',
+    label: '竖版 4:5（1080×1350）',
+    width: 1080,
+    height: 1350,
+    orientation: 'portrait',
+    hint: '小红书信息流推荐比例',
+  },
+  {
+    key: 'SQUARE',
+    label: '方版 1:1（1080×1080）',
+    width: 1080,
+    height: 1080,
+    orientation: 'portrait',
+    hint: '朋友圈/群聊单图',
+  },
+  {
+    key: 'LANDSCAPE',
+    label: '横版 16:9（1920×1080）',
+    width: 1920,
+    height: 1080,
+    orientation: 'landscape',
+    hint: '公众号头图、投影与横屏展示',
+  },
+];
+
+export type PosterSizeKey = (typeof POSTER_SIZES)[number]['key'];
+
+/** 未知 key 一律回落竖版 2:3（宁可导出常规尺寸，也不要抛错挡住导出） */
+export function posterSizeOf(key: string | null | undefined): PosterSizeDef {
+  return POSTER_SIZES.find((s) => s.key === key) ?? POSTER_SIZES[0]!;
+}
+
+/**
+ * 把 1080×1620 坐标空间的版式等比映射到目标画布。
+ *
+ * 旋转角度、行高百分比、字重这些「无量纲」属性原样保留；
+ * 字号与描边按**较小**的那个缩放比缩，非等比时不会把描边拉成椭圆，
+ * 也不会让方图里的文字比竖图明显大一号。
+ */
+export function scaledLayoutOf(layout: PosterLayoutDto, width: number, height: number): PosterLayoutDto {
+  const sx = width / POSTER_CANVAS.width;
+  const sy = height / POSTER_CANVAS.height;
+  const s = Math.min(sx, sy);
+  return {
+    version: 1,
+    theme: layout.theme ? { ...layout.theme } : null,
+    blocks: layout.blocks.map((b) => ({
+      ...b,
+      x: Math.round(b.x * sx),
+      y: Math.round(b.y * sy),
+      w: Math.round(b.w * sx),
+      h: Math.round(b.h * sy),
+      fontSize: b.fontSize == null ? null : Math.max(10, Math.round(b.fontSize * s)),
+      strokeWidth: b.strokeWidth ? Math.max(1, Math.round(b.strokeWidth * s)) : 0,
+      letterSpacing: b.letterSpacing == null ? null : Math.round(b.letterSpacing * s),
+    })),
+  };
+}
+
+/** 横版画布尺寸：与 `POSTER_SIZES` 里 LANDSCAPE 一致，两处必须同口径 */
+export const POSTER_LANDSCAPE_CANVAS = { width: 1920, height: 1080 } as const;
+
+/**
+ * 横版版式：左半「图片墙」+ 右半「信息栏」。
+ *
+ * 为什么不把竖版压扁：竖版主图是 672×860 的 3:4 竖构图，压进 16:9
+ * 会被裁成一条横带，模特的脸基本没了。横版改成左侧并排两列
+ * （双模特场次正好一人一列），图片保持接近 3:4，右侧竖向堆文案。
+ *
+ * 每个区块的文案、颜色、字号覆盖、显隐状态都从原版式继承，
+ * 只换几何位置——用户在竖版里改过的字不会因为切横版丢掉。
+ */
+export function landscapeLayoutOf(layout: PosterLayoutDto): PosterLayoutDto {
+  const geo: Record<string, [number, number, number, number]> = {
+    stage: [0, 0, 660, 862],
+    stage2: [660, 0, 660, 862],
+    wardrobe: [0, 870, 320, 204],
+    wardrobe2: [328, 870, 320, 204],
+    venue: [656, 870, 320, 204],
+    brand: [1360, 44, 500, 56],
+    title: [1360, 124, 500, 200],
+    intro: [1360, 336, 500, 88],
+    divider: [1360, 436, 500, 8],
+    sessions: [1360, 462, 500, 236],
+    prices: [1360, 712, 500, 104],
+    footer: [1360, 828, 500, 40],
+    // 两张二维码在横版里并排放在右下：卡片不能太小，否则「未配置二维码」
+    // 那两行提示会溢到相邻卡片上（竖版宽 168，这里给 150 已经接近下限）
+    qr: [1352, 868, 150, 190],
+    qrSite: [1522, 868, 150, 190],
+  };
+
+  /** 自定义文字块没有固定槽位：按顺序排在右下角那块预留区里 */
+  const textArea = { x: 1640, y: 896, w: 240, h: 150 };
+  let textIndex = 0;
+
+  const blocks = layout.blocks.map((b) => {
+    const box = geo[b.type];
+    if (box) {
+      return { ...b, x: box[0], y: box[1], w: box[2], h: box[3] };
+    }
+    // text / 其它未知类型：竖着排在预留区，溢出就截断（渲染器本来也会裁剪）
+    const y = textArea.y + textIndex * 52;
+    textIndex += 1;
+    return {
+      ...b,
+      x: textArea.x,
+      y,
+      w: textArea.w,
+      h: Math.min(textArea.h, 48),
+      fontSize: b.fontSize == null ? 24 : Math.min(b.fontSize, 32),
+    };
+  });
+
+  return {
+    version: 1,
+    theme: layout.theme ? { ...layout.theme } : null,
+    blocks,
+  };
+}
+
 /**
  * 给新加的区块一个不冲突的 id。
  * 同类区块第一次沿用类型名（`stage`），之后递增（`stage-2`）。

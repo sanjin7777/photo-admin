@@ -17,6 +17,7 @@ import type {
   KolSettleMode,
   KolSettlementStatus,
 } from '../enums';
+import type { ModelMeasurements } from './domain';
 
 /** 达人社交账号（结构与模特库一致，便于从模特档案带入） */
 export interface KolSocialLinkDto {
@@ -59,10 +60,21 @@ export interface KolProfileDto {
   id: Id;
   /** 从模特库带入时记下来源，仅作溯源，不做实时同步 */
   modelId: Id | null;
+  /**
+   * 模特库里的身高（cm）与三围：模卡导出要用。
+   *
+   * 只有 `modelId` 关联到模特档案时才有值；关联的模特被软删或未填写则为 null。
+   * 后台本来就能在模特管理里看到这些数据（同一批用户、同一套后台角色），
+   * 这里只是让「导一张模卡」不至于再要求运营去另一个页面抄一遍。
+   */
+  heightCm: number | null;
+  measurements: ModelMeasurements | null;
   nickname: string;
   realName: string | null;
   phone: string | null;
   avatarUrl: string | null;
+  /** 照片墙（≤6）：第一张即封面，模卡导出会用到其余几张 */
+  photoUrls: string[];
   socials: KolSocialLinkDto[];
   /**
    * 默认分成比例（万分比 0..10000）。
@@ -95,6 +107,8 @@ export interface KolModelOptionDto {
   realName: string | null;
   socials: KolSocialLinkDto[];
   avatarUrl: string | null;
+  /** 模特库里的全部照片，带入档案时一并复制（不再只是首图） */
+  photoUrls: string[];
   /** 已经建过达人档案的模特 id，前端置灰用，避免重复建档 */
   importedKolId: Id | null;
 }

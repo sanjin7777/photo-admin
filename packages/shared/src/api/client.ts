@@ -101,6 +101,7 @@ import type {
   EventPatchPayload,
   InviteCodeCreatePayload,
   InviteCodeListQueryInput,
+  CompCardTemplatePayload,
   KolBrandPayload,
   KolExportPayload,
   KolOrderActionPayload,
@@ -455,6 +456,12 @@ export function createApiClient(http: HttpClient) {
         /** CSV 导出：服务端返回 data URL，前端 a[download] 触发保存 */
         exportCsv: (payload: KolExportPayload) =>
           http.post<{ url: string; rows: number; traceId: string }>(ENDPOINTS.admin.kol.exports, payload),
+        /** 模卡模板：全局一份，读出来填进导出弹窗，改完存回去 */
+        compCardTemplate: {
+          get: () => http.get<CompCardTemplatePayload>(ENDPOINTS.admin.kol.compCardTemplate),
+          save: (payload: CompCardTemplatePayload) =>
+            http.put<CompCardTemplatePayload>(ENDPOINTS.admin.kol.compCardTemplate, payload),
+        },
       },
 
       /**

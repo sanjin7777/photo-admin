@@ -206,33 +206,41 @@ onMounted(load);
       </div>
     </div>
 
-    <el-dialog v-model="dialogOpen" :title="editingId ? '编辑品牌' : '新建品牌'" width="min(560px, 94vw)" top="7vh">
-      <div class="space-y-3">
-        <label class="block">
-          <span class="mb-1 block text-xs text-slate-500">品牌名 *</span>
-          <el-input v-model="form.name" placeholder="例如：星野咖啡" />
-        </label>
-        <label class="block">
-          <span class="mb-1 block text-xs text-slate-500">行业</span>
-          <el-input v-model="form.industry" placeholder="例如：餐饮 / 美妆 / 数码" />
-        </label>
+    <el-dialog v-model="dialogOpen" :title="editingId ? '编辑品牌' : '新建品牌'" width="min(720px, 96vw)" top="6vh">
+      <div class="max-h-[72vh] space-y-3 overflow-y-auto pr-1">
+        <div class="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
+          <label class="block">
+            <span class="mb-1 block text-xs text-slate-500">品牌名 *</span>
+            <el-input v-model="form.name" placeholder="例如：星野咖啡" />
+          </label>
+          <label class="block">
+            <span class="mb-1 block text-xs text-slate-500">行业</span>
+            <el-input v-model="form.industry" placeholder="例如：餐饮 / 美妆 / 数码" />
+          </label>
+        </div>
 
-        <div>
-          <div class="mb-1 flex items-center justify-between">
-            <span class="text-xs text-slate-500">对接人（可多个，换过几任都留着）</span>
+        <div class="rounded-lg border border-slate-200 p-2.5">
+          <div class="mb-2 flex items-center justify-between">
+            <span class="text-xs font-medium text-slate-600">对接人</span>
             <el-button size="small" text type="primary" @click="addContact">+ 添加</el-button>
           </div>
-          <div v-for="(c, i) in form.contacts" :key="i" class="mb-2 flex items-center gap-2">
-            <el-input v-model="c.name" placeholder="姓名" style="width: 110px" />
-            <el-input v-model="c.phone" placeholder="电话" style="width: 150px" />
-            <el-input v-model="c.note" placeholder="备注" />
-            <el-button size="small" text type="danger" @click="removeContact(i)">删</el-button>
+          <p v-if="!form.contacts.length" class="text-xs text-slate-400">还没有对接人，可点右上角「+ 添加」。</p>
+          <div v-for="(c, i) in form.contacts" :key="i" class="mb-2 rounded-md bg-slate-50 p-2 last:mb-0">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] text-slate-500">对接人 {{ i + 1 }}（换过几任都留着，方便追溯）</span>
+              <el-button size="small" text type="danger" @click="removeContact(i)">删除</el-button>
+            </div>
+            <div class="mt-1 grid grid-cols-2 gap-2">
+              <el-input v-model="c.name" size="small" placeholder="姓名" />
+              <el-input v-model="c.phone" size="small" placeholder="电话" />
+              <el-input v-model="c.note" size="small" placeholder="备注（职务、微信号等）" class="col-span-2" />
+            </div>
           </div>
         </div>
 
         <label class="block">
           <span class="mb-1 block text-xs text-slate-500">备注</span>
-          <el-input v-model="form.note" type="textarea" :rows="2" placeholder="结算周期、开票要求等" />
+          <el-input v-model="form.note" type="textarea" :rows="3" placeholder="结算周期、开票要求等" />
         </label>
       </div>
       <template #footer>

@@ -568,6 +568,14 @@ export interface KolProfileRow extends RowDataPacket {
   real_name: string | null;
   phone: string | null;
   avatar_url: string | null;
+  photo_urls: unknown;
+  /** LEFT JOIN model_profiles 带出的身体数据（可能为 null） */
+  height_cm: number | null;
+  /**
+   * 三围是 JSON 列（`measurements_json`），不是三个独立列。
+   * 复用模特档案那边的 `measurementsOf`，避免两处解析口径分叉。
+   */
+  measurements_json: unknown;
   socials: unknown;
   default_commission_bps: number | null;
   settle_mode: string;
@@ -591,10 +599,23 @@ export function kolProfileDtoOf(r: KolProfileRow, includeSensitive = false): Kol
   return {
     id: String(r.id),
     modelId: r.model_id == null ? null : String(r.model_id),
+    heightCm: r.height_cm == null ? null : Number(r.height_cm),
+    /**
+     * 三围：三项全空时给 null 而不是 `{bust:null,...}`。
+     * 模卡上「数据一段都没填」和「填了但为 0」是两件事，
+     * 前者不该画出「胸围 — 腰围 — 臀围」这种空壳行。
+     */
+    measurements: measurementsOf(r.measurements_json),
     nickname: r.nickname,
     realName: r.real_name ?? null,
     phone: r.phone ?? null,
     avatarUrl: r.avatar_url ?? null,
+    // 老档案只有 avatar_url：按单张照片兜底，避免前端到处判空
+    photoUrls: (() => {
+      const list = asTextArray(r.photo_urls);
+      if (list.length > 0) return list;
+      return r.avatar_url ? [r.avatar_url] : [];
+    })(),
     socials: jsonArrayOf(r.socials).map((s): KolSocialLinkDto => ({
       platform: String(s.platform ?? ''),
       account: String(s.account ?? ''),

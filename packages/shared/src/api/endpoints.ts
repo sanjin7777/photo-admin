@@ -164,6 +164,8 @@ export const ENDPOINTS = {
       settlementVouchers: (id: string) => `/admin/kol/settlements/${id}/vouchers`,
       /** CSV 导出：返回 data URL，前端触发保存（不落静态文件） */
       exports: '/admin/kol/exports',
+      /** 模卡模板（全局一份，不是每个达人各存一套） */
+      compCardTemplate: '/admin/kol/comp-card-template',
     },
   },
 } as const;

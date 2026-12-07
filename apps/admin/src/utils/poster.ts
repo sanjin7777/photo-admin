@@ -16,11 +16,16 @@ import type { EventDto, EventSessionDto } from '@photo/shared';
 import {
   DEFAULT_POSTER_THEME,
   POSTER_BLOCK_META,
+  landscapeLayoutOf,
   posterPresetOf,
+  posterSizeOf,
+  scaledLayoutOf,
+  POSTER_SIZES,
   type PosterBlockDto,
   type PosterBlockType,
   type PosterLayoutDto,
   type PosterPresetKey,
+  type PosterSizeKey,
   type PosterThemeDto,
 } from '@photo/shared';
 
@@ -421,6 +426,13 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
 
 export const POSTER_STYLES = ['classic', 'duo', 'compact'] as const;
 export type PosterStyle = (typeof POSTER_STYLES)[number];
+
+/**
+ * 导出尺寸在这里再导出一次：调用方（EventsView / 设计器）只从 `utils/poster`
+ * 取东西，不必同时记着哪些常量来自 shared、哪些来自本文件。
+ */
+export { POSTER_SIZES };
+export type { PosterSizeKey };
 
 export const POSTER_STYLE_META: Readonly<Record<PosterStyle, { label: string; hint: string }>> = {
   classic: { label: '经典', hint: '左侧主图 + 右侧服装与场地，信息密度均衡' },
@@ -1170,16 +1182,33 @@ function drawQrBlock(
 ): void {
   const { x, y, w, h } = block;
 
+  /**
+   * 卡片里的字号跟**区块宽度**走，不是跟画布走。
+   *
+   * 竖版里二维码卡片宽 168，用 24px 说明文字刚好；横版为了给主图腾地方
+   * 把卡片压到 120 宽，同样的 24px 会让「请在后台『海报二维码』上传」
+   * 整行溢出卡片、糊到旁边那张二维码上。所以这里按宽度收字号，
+   * 并且把内容整体裁进圆角矩形，最坏情况也只是字被切掉而不是糊到别处。
+   */
+  const captionSize = Math.max(12, Math.min(24, Math.round(w / 9)));
+  const hintSize = Math.max(10, Math.min(19, Math.round(w / 10)));
+  const subHintSize = Math.max(8, Math.min(15, Math.round(w / 16)));
+  const radius = Math.max(10, Math.min(24, Math.round(w * 0.1)));
+
   ctx.save();
   ctx.shadowColor = pal.blockShadow;
   ctx.shadowBlur = 28;
   ctx.shadowOffsetY = 8;
-  roundRect(ctx, x, y, w, h, 24);
+  roundRect(ctx, x, y, w, h, radius);
   ctx.fillStyle = 'rgba(255,255,255,0.97)';
   ctx.fill();
   ctx.restore();
 
-  const captionH = 52;
+  ctx.save();
+  roundRect(ctx, x, y, w, h, radius);
+  ctx.clip();
+
+  const captionH = Math.max(26, captionSize + 26);
   const boxTop = y + 18;
   const boxH = Math.max(48, h - captionH - 26);
   const size = Math.min(w - 60, boxH);
@@ -1201,18 +1230,20 @@ function drawQrBlock(
     const midY = boxTop + boxH / 2;
     ctx.textAlign = 'center';
     ctx.fillStyle = '#64748b';
-    ctx.font = px(19, 500);
+    ctx.font = px(hintSize, 500);
     ctx.fillText('未配置二维码', x + w / 2, midY - 10);
     ctx.fillStyle = '#94a3b8';
-    ctx.font = px(15, 400);
+    ctx.font = px(subHintSize, 400);
     ctx.fillText('请在后台「海报二维码」上传', x + w / 2, midY + 16);
   }
 
   ctx.textAlign = 'center';
   ctx.fillStyle = '#0f172a';
-  ctx.font = px(24, 600);
+  ctx.font = px(captionSize, 600);
   ctx.fillText((block.text ?? '').trim() || '扫码添加客服', x + w / 2, y + h - 20);
   ctx.textAlign = 'left';
+
+  ctx.restore();
 }
 
 /* ==================================================================== */
@@ -1228,6 +1259,14 @@ export interface PosterRenderInput {
   siteQrUrl?: string | null;
   /** 左上角品牌标题；null 用内置默认 */
   brandTitle: string | null;
+  /**
+   * 导出尺寸 key（`POSTER_SIZES[].key`）。
+   *
+   * 不传 = 原始 1080×1620（设计器预览用这个，坐标与点击层一一对应）；
+   * 传 PORTRAIT_4_5 / SQUARE 时把 1080×1620 版式等比缩到目标画布；
+   * 传 LANDSCAPE 时改用横向版式（`landscapeLayoutOf`）。
+   */
+  size?: PosterSizeKey | null;
   /**
    * 渲染诊断回调：报告本次**实际被跳过**的区块 id，以及**内容被压缩**的区块。
    *
@@ -1249,11 +1288,27 @@ export interface PosterRenderInput {
 
 /** 按区块布局渲染到 canvas；返回 canvas 供下载或预览复用 */
 export async function renderPoster(input: PosterRenderInput): Promise<HTMLCanvasElement> {
-  const { event, layout, qrUrl, siteQrUrl, brandTitle } = input;
+  const { event, qrUrl, siteQrUrl, brandTitle } = input;
+
+  /**
+   * 尺寸与横竖版在这里落地：
+   * · 竖版系列共用 1080×1620 版式，等比缩放到目标画布（自定义版式无需迁移）；
+   * · 横版另用一套横向版式（`landscapeLayoutOf`），因为把竖版压扁会把主图裁成一条横带。
+   * 设计器预览不传 `size`，走原始 1080×1620，避免拖拽时坐标被反复换算。
+   */
+  const size = input.size ? posterSizeOf(input.size) : null;
+  const canvasW = size?.width ?? W;
+  const canvasH = size?.height ?? H;
+  const landscape = size?.orientation === 'landscape';
+  const layout = landscape
+    ? landscapeLayoutOf(input.layout)
+    : (canvasW === W && canvasH === H
+      ? input.layout
+      : scaledLayoutOf(input.layout, canvasW, canvasH));
 
   const canvas = document.createElement('canvas');
-  canvas.width = W;
-  canvas.height = H;
+  canvas.width = canvasW;
+  canvas.height = canvasH;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('当前浏览器不支持导出图片');
 
@@ -1305,7 +1360,7 @@ export async function renderPoster(input: PosterRenderInput): Promise<HTMLCanvas
 
   // 画布底色：区块之间若有缝隙，露出的是这层主题底色而不是透明
   ctx.fillStyle = pal.bg;
-  ctx.fillRect(0, 0, W, H);
+  ctx.fillRect(0, 0, canvasW, canvasH);
 
   /** 区块类型 → 图片资源 */
   const imageOf = (type: PosterBlockType): HTMLImageElement | null => {
@@ -1478,10 +1533,13 @@ export async function exportEventPoster(
     style?: PosterStyle;
     layout?: PosterLayoutDto | null;
     siteQrUrl?: string | null;
+    /** 导出尺寸；不传 = 竖版 2:3（1080×1620） */
+    size?: PosterSizeKey | null;
   } = {},
 ): Promise<void> {
   const style = options.style ?? 'classic';
   const layout = options.layout ?? presetLayout(style);
+  const size = posterSizeOf(options.size ?? null);
 
   const canvas = await renderPoster({
     event,
@@ -1489,6 +1547,7 @@ export async function exportEventPoster(
     qrUrl,
     siteQrUrl: options.siteQrUrl ?? null,
     brandTitle,
+    size: size.key,
   });
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
   if (!blob) throw new Error('海报生成失败，请重试');
@@ -1498,7 +1557,9 @@ export async function exportEventPoster(
   a.href = url;
   // 文件名带版式，一次导出多套时不会互相覆盖
   const suffix = options.layout ? '-自定义' : style === 'classic' ? '' : `-${POSTER_STYLE_META[style].label}`;
-  a.download = `${safeName(event.title)}-海报${suffix}.png`;
+  // 尺寸也进文件名：同一次活动导了竖版与横版，下载下来要能一眼分开
+  const sizeSuffix = size.orientation === 'landscape' ? '-横版' : size.width === 1080 && size.height === 1620 ? '' : `-${size.width}x${size.height}`;
+  a.download = `${safeName(event.title)}-海报${suffix}${sizeSuffix}.png`;
   document.body.appendChild(a);
   a.click();
   a.remove();

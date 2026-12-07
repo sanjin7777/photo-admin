@@ -13,7 +13,7 @@ import ImageUploader from '../components/ImageUploader.vue';
 import PosterDesigner from '../components/PosterDesigner.vue';
 import { EVENT_STATUS, REGISTRATION_STATUS, VISIBILITY, metaOf, personLabel, shortTime, toLocalInput, points } from '../utils/labels';
 import { emptyPage, loadAllPages } from '../utils/loadAll';
-import { DEFAULT_BRAND_TITLE, POSTER_STYLE_META, POSTER_STYLES, exportEventPoster, type PosterStyle } from '../utils/poster';
+import { DEFAULT_BRAND_TITLE, POSTER_SIZES, POSTER_STYLE_META, POSTER_STYLES, exportEventPoster, type PosterSizeKey, type PosterStyle } from '../utils/poster';
 import AppPagination from '../components/AppPagination.vue';
 
 const ui = useUiStore();
@@ -626,8 +626,12 @@ function hideBroken(img: Event): void {
   (img.target as HTMLImageElement).style.display = 'none';
 }
 
-/** 导出该场次海报：底图 + 信息叠加，直接下载 PNG（1080×1620） */
-async function exportPoster(e: EventDto, style: PosterStyle = 'classic'): Promise<void> {
+/** 导出该场次海报：底图 + 信息叠加，直接下载 PNG（默认 1080×1620，可选其它尺寸/横版） */
+async function exportPoster(
+  e: EventDto,
+  style: PosterStyle = 'classic',
+  size: PosterSizeKey = 'PORTRAIT',
+): Promise<void> {
   if (exportingId.value) return;
   exportingId.value = e.id;
   try {
@@ -636,8 +640,13 @@ async function exportPoster(e: EventDto, style: PosterStyle = 'classic'): Promis
       siteQrUrl: siteQrUrl.value,
       // 后台设计器保存过版式就优先用它，否则按所选预设渲染
       layout: savedLayout.value,
+      size,
     });
-    ui.notify(`海报已导出（${savedLayout.value ? '自定义版式' : POSTER_STYLE_META[style].label}）`, 'success');
+    const sizeText = POSTER_SIZES.find((s) => s.key === size)?.orientation === 'landscape' ? '横版' : size === 'PORTRAIT' ? '' : size;
+    ui.notify(
+      `海报已导出（${savedLayout.value ? '自定义版式' : POSTER_STYLE_META[style].label}${sizeText ? ` · ${sizeText}` : ''}）`,
+      'success',
+    );
   } catch (err) {
     ui.notify(err instanceof Error ? err.message : '导出失败，请重试', 'error');
   } finally {
@@ -649,11 +658,14 @@ async function exportPoster(e: EventDto, style: PosterStyle = 'classic'): Promis
 const posterDialogOpen = ref(false);
 const posterTarget = ref<EventDto | null>(null);
 const posterStyle = ref<PosterStyle>('classic');
+/** 导出尺寸：默认竖版 2:3，与历史行为一致 */
+const posterSize = ref<PosterSizeKey>('PORTRAIT');
 
 /** 双模特场次默认选「双人」版式，单模特默认「经典」 */
 function openPosterDialog(e: EventDto): void {
   posterTarget.value = e;
   posterStyle.value = (e.models?.length ?? 0) > 1 ? 'duo' : 'classic';
+  posterSize.value = 'PORTRAIT';
   posterDialogOpen.value = true;
 }
 
@@ -661,7 +673,7 @@ async function confirmExportPoster(): Promise<void> {
   const target = posterTarget.value;
   if (!target) return;
   posterDialogOpen.value = false;
-  await exportPoster(target, posterStyle.value);
+  await exportPoster(target, posterStyle.value, posterSize.value);
 }
 
 /* ---------------- 海报设计器（低代码拖拽） ---------------- */
@@ -875,8 +887,26 @@ async function saveQr(): Promise<void> {
     <!-- 海报版式选择：一次导出选定样式；双模特场次默认「双人」 -->
     <el-dialog v-model="posterDialogOpen" title="导出海报" width="min(560px, 94vw)" top="8vh">
       <p class="mb-3 text-xs text-slate-500">
-        1080×1620 竖版 PNG。选择版式后立即下载，可重复导出多套对比。
+        选择尺寸与版式后立即下载 PNG，可重复导出多套对比。横版会用另一套横向排版，不是把竖版压扁。
       </p>
+
+      <!-- 尺寸：竖版三档共用同一份版式，只改画布比例；横版换横向版式 -->
+      <div class="mb-4">
+        <p class="mb-1.5 text-xs font-medium text-slate-600">尺寸 / 横竖版</p>
+        <div class="grid grid-cols-2 gap-2">
+          <button v-for="sz in POSTER_SIZES" :key="sz.key" type="button"
+            class="rounded-lg border px-2.5 py-2 text-left transition"
+            :class="posterSize === sz.key
+              ? 'border-blue-500 bg-blue-50 ring-2 ring-blue-500/15'
+              : 'border-slate-200 hover:border-slate-300'"
+            @click="posterSize = sz.key">
+            <span class="block text-xs font-medium text-slate-900">{{ sz.label }}</span>
+            <span class="mt-0.5 block text-[11px] leading-4 text-slate-500">{{ sz.hint }}</span>
+          </button>
+        </div>
+      </div>
+
+      <p class="mb-1.5 text-xs font-medium text-slate-600">版式</p>
       <el-alert
         v-if="savedLayout"
         type="success"
