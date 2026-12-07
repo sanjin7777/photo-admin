@@ -1,9 +1,15 @@
-﻿#!/usr/bin/env pwsh
+﻿param(
+  # 只打「换机迁移」包：内容与部署包一致，额外带 migrate/ 目录（迁移手册 + 导出/恢复脚本）。
+  # 迁移包不预置任何业务数据 —— 数据必须由旧服务器现场 dump，开发库不该上车。
+  [switch]$Migrate
+)
+
 # ============================================================================
 # 重新生成部署压缩包 photo-club-deploy.tar.gz（Windows 原生版）
 #
 # 与 pack.sh 做同样的事，只是不依赖 Git Bash —— 本机没装 bash 时直接跑这个：
 #   powershell -ExecutionPolicy Bypass -File deploy/pack.ps1
+#   powershell -ExecutionPolicy Bypass -File deploy/pack.ps1 -Migrate   # 额外产出迁移包
 #
 # 会同步：Docker 构建上下文源码、前后端构建产物、部署脚本与配置。
 # 产物结构：photo-club/deploy/...（解压后进入 deploy/ 执行 ./deploy.sh）
@@ -15,12 +21,18 @@
 # Windows 自带的 bsdtar 会把 .sh 打成 666，解压到 Linux 后 `./deploy.sh`
 # 直接 Permission denied。因此这里优先交给 deploy/pack.py 写权限位
 # （目录与 .sh 一律 0755，其余 0644），它同时会自检归档根目录是 photo-club/。
+#
+# ⚠️ 本文件必须保持 UTF-8 **带 BOM**：Windows PowerShell 5.1 会把无 BOM 的
+# .ps1 按 GBK 解析，中文注释与提示会变成乱码并直接报「字符串缺少终止符」。
+# 用编辑器改完若发现 BOM 丢了，执行：
+#   $p='deploy/pack.ps1'; $t=[IO.File]::ReadAllText($p,[Text.Encoding]::UTF8);
+#   [IO.File]::WriteAllText($p,$t,(New-Object Text.UTF8Encoding($true)))
 # ============================================================================
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 $root = (Get-Location).Path
 $stage = Join-Path $root '.pack-staging'
-$out = Join-Path $root 'photo-club-deploy.tar.gz'
+$out = if ($Migrate) { Join-Path $root 'photo-club-migrate.tar.gz' } else { Join-Path $root 'photo-club-deploy.tar.gz' }
 
 # 构建产物必须存在，否则打出来的包上线会白屏
 foreach ($app in @('web', 'admin')) {
@@ -51,6 +63,16 @@ Copy-Item -Recurse -Force 'deploy' (Join-Path $stage 'photo-club/')
 Remove-Item -Force (Join-Path $stage 'photo-club/deploy/.env.production') -ErrorAction SilentlyContinue
 Remove-Item -Recurse -Force (Join-Path $stage 'photo-club/deploy/backups') -ErrorAction SilentlyContinue
 
+if ($Migrate) {
+  Write-Host '==> 追加迁移包内容（migrate/）'
+  $mig = Join-Path $stage 'photo-club/migrate'
+  New-Item -ItemType Directory -Force $mig | Out-Null
+  Copy-Item -Force 'deploy/MIGRATION.md', 'deploy/dump-data.sh', 'deploy/restore-data.sh' $mig
+  # README 放在仓库里（deploy/migrate-README.md），与 pack.sh 共用同一份，避免两处文案漂移
+  Copy-Item -Force 'deploy/migrate-README.md' (Join-Path $mig 'README.md')
+  Write-Host '    migrate/: MIGRATION.md, dump-data.sh, restore-data.sh, README.md'
+}
+
 if (Test-Path $out) { Remove-Item -Force $out }
 
 # 首选 pack.py：显式写 0755/0644，并自检归档根目录
@@ -76,4 +98,8 @@ Remove-Item -Recurse -Force $stage
 
 $size = [math]::Round((Get-Item $out).Length / 1MB, 2)
 Write-Host "已生成 $out（$size MB）"
-Write-Host '上传服务器后解压，进入 deploy/ 执行 ./deploy.sh'
+if ($Migrate) {
+  Write-Host '迁移流程先看 photo-club/migrate/README.md：旧服务器跑 dump-data.sh，新服务器解压后跑 restore-data.sh'
+} else {
+  Write-Host '上传服务器后解压，进入 deploy/ 执行 ./deploy.sh'
+}

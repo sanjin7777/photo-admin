@@ -7,12 +7,29 @@
 #
 # 会同步：Docker 构建上下文源码、前后端构建产物、部署脚本与配置。
 # 产物结构：photo-club/deploy/...（解压后进入 deploy/ 执行 ./deploy.sh）
+#
+#   ./deploy/pack.sh              常规部署/升级包
+#   ./deploy/pack.sh --migrate    换机迁移包（多一个 migrate/：迁移手册 + 导出/恢复脚本）
 # ============================================================================
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
 STAGE="$ROOT/.pack-staging"
-OUT="$ROOT/photo-club-deploy.tar.gz"
+
+# --migrate：额外产出一个「换机迁移」包（内容同上，多一个 migrate/ 目录）。
+# 迁移包不预置任何业务数据 —— 数据必须由旧服务器现场 dump。
+MIGRATE=0
+for arg in "$@"; do
+  case "$arg" in
+    --migrate) MIGRATE=1 ;;
+    *) echo "未知参数：$arg（可用：--migrate）" >&2; exit 2 ;;
+  esac
+done
+if [ "$MIGRATE" = 1 ]; then
+  OUT="$ROOT/photo-club-migrate.tar.gz"
+else
+  OUT="$ROOT/photo-club-deploy.tar.gz"
+fi
 
 echo "==> 同步 Docker 构建上下文源码"
 rm -rf deploy/context/apps/server/src deploy/context/packages/shared/src
@@ -35,6 +52,16 @@ cp -a deploy "$STAGE/photo-club/"
 # 生产环境文件含真实密钥，绝不入包；清库脚本产生的备份也不入包
 rm -f "$STAGE/photo-club/deploy/.env.production"
 rm -rf "$STAGE/photo-club/deploy/backups"
+
+if [ "$MIGRATE" = 1 ]; then
+  echo "==> 追加迁移包内容（migrate/）"
+  mkdir -p "$STAGE/photo-club/migrate"
+  cp -a deploy/MIGRATION.md deploy/dump-data.sh deploy/restore-data.sh "$STAGE/photo-club/migrate/"
+  # README 与 pack.ps1 共用仓库里的同一份，避免两处文案漂移
+  cp -a deploy/migrate-README.md "$STAGE/photo-club/migrate/README.md"
+  echo "    migrate/: MIGRATION.md, dump-data.sh, restore-data.sh, README.md"
+fi
+
 tar -czf "$OUT" -C "$STAGE" photo-club
 rm -rf "$STAGE"
 
