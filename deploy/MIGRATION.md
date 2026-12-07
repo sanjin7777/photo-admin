@@ -39,8 +39,10 @@
 | 两个二维码图片 | 客服码 / 站点码是**上传的图片**（后台「海报二维码」「网站与客服二维码」）。若图里编码的是旧域名，需重新出图，或靠旧域名 301 兜底 |
 | 宝塔站点 + SSL | 证书与域名绑定，换域名要重新申请 Let's Encrypt |
 
-补充：`deploy/deploy.sh` 里有一段把 `PUBLIC_ORIGIN` 兜底填成 `https://www.catpaw.art` 的逻辑——只有 `.env.production` 里该值为空时才触发，正常迁移不会碰到，但改域名时建议顺手把它改成通用写法。
-另外 `scripts/verify.mjs` 断言了 `deploy/.env.production.example` 含 `PUBLIC_ORIGIN=https://www.catpaw.art`，如果改示例文件，要同步改那条断言，否则 `node scripts/verify.mjs` 会红。
+补充：`deploy/deploy.sh` 已不再把域名写死。`PUBLIC_ORIGIN` 留空时会补成 `http://<机器公网 IP>`（IP 内测模式），
+并据此自动设置 `COOKIE_SECURE` 与 `NGINX_BIND` / `NGINX_PORT`：纯 IP + http → 容器 Nginx 直接监听 80；
+域名 + https → 收回 `127.0.0.1:8081` 交给宝塔反代。所以换域名只需改 `PUBLIC_ORIGIN` 并重跑 `./deploy.sh`。
+`scripts/verify.mjs` 断言了示例 env 必须给出 `PUBLIC_ORIGIN` 与 `COOKIE_SECURE`，改示例文件时同步改那条断言。
 
 ---
 

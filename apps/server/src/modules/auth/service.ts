@@ -22,7 +22,7 @@ import {
   type RegisterPayload,
   type UserDto,
 } from '@photo/shared';
-import { env } from '../../config/env';
+import { cookieSecure, env } from '../../config/env';
 import { pool, withTransaction } from '../../db/pool';
 import { loadIdentity, type Identity } from '../../db/identity';
 import { addDays, addSeconds, isPast, toSqlDateTime } from '../../utils/datetime';
@@ -34,7 +34,7 @@ import { signAccessToken } from './jwt';
 
 /** 登录/刷新统一通过 Set-Cookie 下发，token 绝不出现在响应体 */
 function setAuthCookies(res: Response, accessToken: string, refreshToken: string): void {
-  const secure = env.NODE_ENV === 'production';
+  const secure = cookieSecure(env);
   res.cookie(ACCESS_COOKIE, accessToken, {
     httpOnly: true, secure, sameSite: 'lax', path: '/',
     maxAge: env.ACCESS_TOKEN_TTL_SECONDS * 1000,
@@ -46,7 +46,7 @@ function setAuthCookies(res: Response, accessToken: string, refreshToken: string
 }
 
 function clearAuthCookies(res: Response): void {
-  const secure = env.NODE_ENV === 'production';
+  const secure = cookieSecure(env);
   const opts = { httpOnly: true, secure, path: '/' } as const;
   res.clearCookie(ACCESS_COOKIE, { ...opts, sameSite: 'lax' });
   res.clearCookie(REFRESH_COOKIE, { ...opts, path: '/api/v1/auth', sameSite: 'strict' });

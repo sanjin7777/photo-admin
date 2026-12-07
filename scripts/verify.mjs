@@ -192,9 +192,13 @@ const nginxConf = read('deploy/nginx.conf');
 assert.ok(nginxConf.includes('location /admin/'), 'Nginx 须分发后台子路径');
 assert.ok(nginxConf.includes('Content-Security-Policy'), 'Nginx 须下发 CSP');
 const compose = read('deploy/docker-compose.prod.yml');
-assert.ok(compose.includes('CORS_ORIGINS: ${PUBLIC_ORIGIN}'), 'CORS 应指向正式域名');
-assert.ok(compose.includes('127.0.0.1:8081:8081'), '8081 应仅绑定本机');
-assert.ok(read('deploy/.env.production.example').includes('PUBLIC_ORIGIN=https://www.catpaw.art'));
+assert.ok(compose.includes('CORS_ORIGINS: ${PUBLIC_ORIGIN}'), 'CORS 应跟随 PUBLIC_ORIGIN');
+assert.ok(compose.includes('${NGINX_BIND:-127.0.0.1}:${NGINX_PORT:-8081}:8081'), 'Nginx 默认只绑本机，IP 内测才放开');
+assert.ok(compose.includes('COOKIE_SECURE: ${COOKIE_SECURE:-true}'), 'Cookie Secure 必须可配，否则 http 内测无法登录');
+assert.ok(read('apps/server/src/config/env.ts').includes('COOKIE_SECURE'), 'env 须声明 COOKIE_SECURE');
+assert.ok(read('apps/server/src/modules/auth/service.ts').includes('cookieSecure(env)'), '鉴权 Cookie 必须走 cookieSecure，不得硬编码 NODE_ENV');
+const envExample = read('deploy/.env.production.example');
+assert.ok(envExample.includes('PUBLIC_ORIGIN=') && envExample.includes('COOKIE_SECURE='), '示例 env 须给出 PUBLIC_ORIGIN 与 COOKIE_SECURE');
 assert.ok(read('apps/admin/vite.config.ts').includes("base: '/admin/'"), '后台构建 base 须为 /admin/');
 assert.ok(read('apps/admin/src/router/index.ts').includes('import.meta.env.BASE_URL'), '后台路由须使用 base');
 

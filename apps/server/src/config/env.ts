@@ -27,6 +27,10 @@ const envSchema = z.object({
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).default(REFRESH_TOKEN_TTL_DAYS),
   CORS_ORIGINS: z.string().default('http://localhost:5173,http://localhost:5174'),
   TRUST_PROXY: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  // Cookie 是否带 Secure（只允许 HTTPS 回传）。默认生产即 true。
+  // 用 IP + HTTP 内测时必须显式设 false：否则浏览器直接丢弃 Set-Cookie，
+  // 表现成「登录没报错，但刷新一下又回到登录页」。
+  COOKIE_SECURE: z.enum(['true', 'false']).optional(),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
 });
 
@@ -50,6 +54,16 @@ export function parseEnv(raw: NodeJS.ProcessEnv): Env {
 
 export function corsOrigins(env: Env): string[] {
   return env.CORS_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean);
+}
+
+/**
+ * 鉴权 Cookie 是否加 Secure 标记。
+ * 未显式配置时跟随 NODE_ENV（生产默认 Secure）；IP + HTTP 内测时配 COOKIE_SECURE=false。
+ */
+export function cookieSecure(env: Env): boolean {
+  if (env.COOKIE_SECURE === 'true') return true;
+  if (env.COOKIE_SECURE === 'false') return false;
+  return env.NODE_ENV === 'production';
 }
 
 export const env = parseEnv(process.env);

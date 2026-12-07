@@ -12,6 +12,8 @@ services:
       --default-time-zone=+00:00
       --character-set-server=utf8mb4
       --collation-server=utf8mb4_unicode_ci
+      --performance-schema=OFF
+      --innodb-buffer-pool-size=128M
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
       MYSQL_DATABASE: photo_club
@@ -51,6 +53,9 @@ services:
       # 与浏览器地址栏完全一致；后端 CSRF 的 Origin 白名单也取自这里
       CORS_ORIGINS: ${PUBLIC_ORIGIN}
       TRUST_PROXY: "true"
+      # Cookie 是否带 Secure。域名 + HTTPS 时留 true；
+      # 用 IP + HTTP 内测时必须设 false，否则浏览器丢弃 Cookie，登录会「假成功」。
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
       LOG_LEVEL: info
       # 后台上传图片的落盘目录（容器内路径），与下方 volumes 对应
       UPLOAD_DIR: /app/apps/server/data/uploads
@@ -76,8 +81,11 @@ services:
       # 浏览器拿到 HTML 当图片渲染 → 页面裂图（文件在服务器上却看不见）。
       - ./data/uploads:/usr/share/nginx/uploads:ro
     ports:
-      # 仅本机监听，供宝塔 Nginx 整站反代；不再对公网暴露 8081/8082
-      - "127.0.0.1:8081:8081"
+      # 两种上线方式，靠 .env.production 切换：
+      #   · 宝塔整站反代（默认）：NGINX_BIND=127.0.0.1  NGINX_PORT=8081
+      #   · IP 直连内测：        NGINX_BIND=0.0.0.0     NGINX_PORT=80
+      # 直连时容器内仍是 8081，宿主机映射到 80，无需改 nginx.conf。
+      - "${NGINX_BIND:-127.0.0.1}:${NGINX_PORT:-8081}:8081"
     depends_on:
       - server
     restart: unless-stopped

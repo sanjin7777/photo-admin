@@ -19,7 +19,7 @@ chmod +x ./*.sh 2>/dev/null || true
 # Compose 默认只读 .env；必须显式指定 --env-file，否则 ${...} 插值全部为空
 COMPOSE=(docker compose --env-file .env.production -f docker-compose.prod.yml)
 
-command -v docker >/dev/null 2>&1 || { echo "ERROR: 未找到 docker，请先在宝塔安装 Docker"; exit 1; }
+command -v docker >/dev/null 2>&1 || { echo "ERROR: 未找到 docker。IP 内测可直接 apt 安装；用宝塔管理时在面板商店装 Docker"; exit 1; }
 docker compose version >/dev/null 2>&1 || { echo "ERROR: 缺少 docker compose 插件（需要 Compose v2）"; exit 1; }
 
 if [ ! -f .env.production ]; then
@@ -62,18 +62,9 @@ chmod 755 data/uploads
 find data/uploads -type d -exec chmod 755 {} + 2>/dev/null || true
 find data/uploads -type f -exec chmod 644 {} + 2>/dev/null || true
 
-# 从旧版升级上来的 .env.production 没有 PUBLIC_ORIGIN；缺失会让 CORS/CSRF 白名单为空，
-# 导致所有带 Origin 的写请求被 403。这里自动补默认值，避免手改。
-origin="$(grep -E '^PUBLIC_ORIGIN=' .env.production | head -n1 | cut -d= -f2- || true)"
-if [ -z "$origin" ]; then
-  if grep -q '^PUBLIC_ORIGIN=' .env.production; then
-    sed -i 's|^PUBLIC_ORIGIN=.*|PUBLIC_ORIGIN=https://www.catpaw.art|' .env.production
-  else
-    echo 'PUBLIC_ORIGIN=https://www.catpaw.art' >> .env.production
-  fi
-  echo "  PUBLIC_ORIGIN 已补为 https://www.catpaw.art"
-fi
-
+# ---------------------------------------------------------------------------
+# 公网 IP：先探测，后面 PUBLIC_ORIGIN 的默认值要用它。
+# ---------------------------------------------------------------------------
 ip="$(grep -E '^SERVER_IP=' .env.production | head -n1 | cut -d= -f2- || true)"
 if [ -z "$ip" ]; then
   ip="$(curl -fsS --max-time 5 https://ifconfig.me 2>/dev/null || true)"
@@ -81,6 +72,53 @@ if [ -z "$ip" ]; then
   if [ -z "$ip" ]; then echo "ERROR: 无法探测 SERVER_IP，请在 .env.production 手动填写"; exit 1; fi
   sed -i "s|^SERVER_IP=.*|SERVER_IP=${ip}|" .env.production
   echo "  SERVER_IP 探测为 ${ip}"
+fi
+
+# ---------------------------------------------------------------------------
+# .env 自愈：缺值就补，别让人手改（改错一个字符的表现是「登录假成功」「写请求全 403」）。
+#   · 缺值   → 写入默认值
+#   · 有值   → 不动，除非强制覆盖（$3=force）
+# ---------------------------------------------------------------------------
+ensure_value() {
+  local key="$1" val="$2" mode="${3:-ifempty}" cur
+  cur="$(grep -E "^${key}=" .env.production | head -n1 | cut -d= -f2- || true)"
+  if [ "$mode" != "force" ] && [ -n "$cur" ]; then return 0; fi
+  [ "$cur" = "$val" ] && return 0
+  if grep -qE "^${key}=" .env.production; then
+    sed -i "s|^${key}=.*|${key}=${val}|" .env.production
+  else
+    printf '\n%s=%s\n' "$key" "$val" >> .env.production
+  fi
+  echo "  ${key}=${val}"
+}
+
+# 从旧版升级上来的 .env.production 没有 PUBLIC_ORIGIN；缺失会让 CORS/CSRF 白名单为空，
+# 导致所有带 Origin 的写请求被 403。默认按「IP 直连内测」补 http://<ip>。
+origin="$(grep -E '^PUBLIC_ORIGIN=' .env.production | head -n1 | cut -d= -f2- || true)"
+if [ -z "$origin" ]; then
+  ensure_value PUBLIC_ORIGIN "http://${ip}" force
+  origin="http://${ip}"
+  echo "  （换正式域名时把 PUBLIC_ORIGIN 改成 https://域名，并重跑本脚本）"
+fi
+
+# 判定「IP 直连」还是「域名 + 宝塔反代」：http:// + 纯 IP 走直连，其余按宝塔反代
+scheme="${origin%%://*}"
+rest="${origin#*://}"
+origin_port="${rest##*:}"
+[ "$origin_port" = "$rest" ] && origin_port="$([ "$scheme" = "https" ] && echo 443 || echo 80)"
+if [ "$scheme" = "http" ] && printf '%s' "$rest" | grep -Eq '^[0-9]+(\.[0-9]+){3}(:[0-9]+)?$'; then
+  ip_mode=1
+  # IP 直连：容器 Nginx 直接对公网监听 80，不经过宝塔
+  ensure_value NGINX_BIND 0.0.0.0
+  ensure_value NGINX_PORT "$origin_port"
+  # http 下 Cookie 带 Secure 会被浏览器丢弃 → 登录看似成功、刷新又回登录页
+  ensure_value COOKIE_SECURE false force
+else
+  ip_mode=0
+  # 域名 + 宝塔反代：Nginx 只听本机，由宝塔整站反代到 8081
+  ensure_value NGINX_BIND 127.0.0.1
+  ensure_value NGINX_PORT 8081
+  ensure_value COOKIE_SECURE true
 fi
 
 [ -f public/web/index.html ] || { echo "ERROR: 缺少 public/web/index.html（请先构建前端产物）"; exit 1; }
@@ -151,16 +189,30 @@ echo "==> 部署后验证"
 
 echo ""
 echo "部署完成（容器侧已就绪）："
-echo "  宝塔反代目标   http://127.0.0.1:8081"
+echo "  对外访问地址   ${PUBLIC_ORIGIN}/    与    ${PUBLIC_ORIGIN}/admin/"
+if [ "$ip_mode" = "1" ]; then
+  echo "  对公网监听     ${NGINX_BIND}:${NGINX_PORT} → 容器 8081（Nginx 直连，未经过宝塔）"
+else
+  echo "  宝塔反代目标   http://127.0.0.1:${NGINX_PORT}"
+fi
 echo "  容器内自检     ./verify.sh"
 echo "  图片链路诊断   ./check-uploads.sh"
 echo ""
-echo "下一步：域名与 HTTPS 需在宝塔面板完成"
-echo "  1) DNS 把 www.catpaw.art 解析到本机公网 IP"
-echo "  2) 宝塔添加站点 www.catpaw.art → SSL 申请 Let's Encrypt → 开启强制 HTTPS"
-echo "  3) 该站点添加反向代理：目标 URL http://127.0.0.1:8081（整站代理）"
-echo "  完成后访问 ${PUBLIC_ORIGIN}/ 与 ${PUBLIC_ORIGIN}/admin/"
+if [ "$ip_mode" = "1" ]; then
+  echo "下一步（IP 内测模式，不需要装宝塔）："
+  echo "  1) 云厂商防火墙放行 ${NGINX_PORT}"
+  echo "  2) 浏览器访问 ${PUBLIC_ORIGIN}/ 与 ${PUBLIC_ORIGIN}/admin/"
+  echo "  3) 以后上正式域名：PUBLIC_ORIGIN 改成 https://域名，"
+  echo "     NGINX_BIND=127.0.0.1、NGINX_PORT=8081，再在宝塔建站 + SSL + 整站反代，重跑 ./deploy.sh"
+else
+  echo "下一步：域名与 HTTPS 需在宝塔面板完成"
+  echo "  1) DNS 把域名解析到本机公网 IP"
+  echo "  2) 宝塔添加站点 → SSL 申请 Let's Encrypt → 开启强制 HTTPS"
+  echo "  3) 该站点添加反向代理：目标 URL http://127.0.0.1:${NGINX_PORT}（整站代理）"
+fi
+echo ""
+echo "  Cookie Secure  COOKIE_SECURE=${COOKIE_SECURE}（http 必须 false，https 必须 true）"
 echo "  需要测试账号时执行 ./init-seed.sh（密码为 .env.production 中的 SEED_PASSWORD）"
 echo "  需要「管理员(ADMIN)」账号时执行 ./ensure-admin.sh（幂等，会重置密码并打印账号）"
 echo "  需要更多注册邀请码时执行 ./gen-invite-codes.sh 20（后台「邀请码」页也可生成）"
-echo "防火墙放行 80 / 443；8081 与 3307 已仅绑定 127.0.0.1，切勿对公网开放。"
+echo "注意：${NGINX_PORT} 与 3307 的绑定关系见 .env.production；3307 永远只应监听 127.0.0.1。"

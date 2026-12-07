@@ -33,6 +33,33 @@ docker compose -f docker-compose.prod.yml up -d mysql
 
 `restore-data.sh` 只往空库里恢复：库非空会拒绝执行（`--force` 才覆盖，别对着生产库随手加）。
 
+## 先用 IP 内测（暂时没有域名）
+
+没有域名也能跑，而且**不需要装宝塔**，只装 Docker 就够：
+
+1. 云厂商防火墙放行 **80**（22 保持放行）。
+2. `.env.production` 里 **`PUBLIC_ORIGIN` 留空**，`deploy.sh` 会补成 `http://<机器公网 IP>`，
+   同时把 `COOKIE_SECURE` 设为 `false`、`NGINX_BIND=0.0.0.0`、`NGINX_PORT=80`
+   —— 容器内 Nginx 直接对公网提供 80，少一层反代，2G 内存的小机也能跑。
+3. `./deploy.sh`，然后访问 `http://<IP>/` 与 `http://<IP>/admin/`。
+
+> 为什么必须 `COOKIE_SECURE=false`：Cookie 带 Secure 时浏览器只在 HTTPS 上回传，
+> http 访问会表现为「登录没报错、一刷新又回登录页」。脚本已按协议自动处理，不用手记。
+
+## 以后换正式域名
+
+只改 `.env.production` 的两处，再重跑 `./deploy.sh`：
+
+```bash
+PUBLIC_ORIGIN=https://新域名     # 必须与浏览器地址栏完全一致，不带末尾斜杠
+NGINX_BIND=127.0.0.1             # 收回本机，交给宝塔反代
+NGINX_PORT=8081
+```
+
+然后在宝塔建站 → 申请 SSL → 整站反代到 `http://127.0.0.1:8081`。
+`COOKIE_SECURE` 会随 https 自动恢复为 `true`。
+
+
 ## 迁移完必须核对
 
 1. `./verify.sh` —— 健康检查与静态资源都通过（返回 `ok`）。
