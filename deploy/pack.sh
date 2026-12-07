@@ -66,4 +66,12 @@ tar -czf "$OUT" -C "$STAGE" photo-club
 rm -rf "$STAGE"
 
 echo "已生成 $OUT"
+
+# 校验值随包一起生成，避免拿旧哈希核对新包（传输损坏时反而误判成「包没问题」）
+if command -v sha256sum >/dev/null 2>&1; then
+  ( cd "$(dirname "$OUT")" && sha256sum "$(basename "$OUT")" > "$(basename "$OUT").sha256" )
+elif command -v shasum >/dev/null 2>&1; then
+  ( cd "$(dirname "$OUT")" && shasum -a 256 "$(basename "$OUT")" > "$(basename "$OUT").sha256" )
+fi
+[ -f "$OUT.sha256" ] && echo "校验值 $(cat "$OUT.sha256")"
 echo "上传服务器后解压，进入 deploy/ 执行 ./deploy.sh"

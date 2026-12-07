@@ -98,6 +98,13 @@ Remove-Item -Recurse -Force $stage
 
 $size = [math]::Round((Get-Item $out).Length / 1MB, 2)
 Write-Host "已生成 $out（$size MB）"
+
+# 校验值必须跟着包一起更新：以前是手工生成的，重新打包后忘记更新就会拿旧哈希去核对，
+# 传输损坏时反而误判成「包没问题」。格式与 `sha256sum -c` 兼容（<hash>  <文件名>）。
+$hash = (Get-FileHash $out -Algorithm SHA256).Hash.ToLower()
+$sumFile = "$out.sha256"
+[IO.File]::WriteAllText($sumFile, "$hash  $([IO.Path]::GetFileName($out))`n", (New-Object System.Text.UTF8Encoding($false)))
+Write-Host "校验值 sha256  $hash"
 if ($Migrate) {
   Write-Host '迁移流程先看 photo-club/migrate/README.md：旧服务器跑 dump-data.sh，新服务器解压后跑 restore-data.sh'
 } else {

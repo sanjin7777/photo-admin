@@ -217,6 +217,12 @@ assert.ok(compose.includes('photo_club_caddy_data'), '证书卷须持久化，�
 assert.ok(read('deploy/deploy.sh').includes('TLS_MODE') && read('deploy/deploy.sh').includes('--profile tls'),
   'deploy.sh 须按 TLS_MODE 决定是否启用 caddy profile');
 assert.ok(envExample.includes('TLS_MODE=') && envExample.includes('SITE_DOMAIN='), '示例 env 须给出 TLS_MODE 与 SITE_DOMAIN');
+// 校验值必须由打包脚本自己生成：手工维护时重新打包后容易忘记更新，
+// 于是拿旧哈希核对新包，传输损坏反而被判成「包没问题」。两个平台的脚本都要写。
+assert.ok(read('deploy/pack.ps1').includes('Get-FileHash') && read('deploy/pack.ps1').includes('.sha256'),
+  'Windows 打包脚本须自动生成 sha256');
+assert.ok(read('deploy/pack.sh').includes('.sha256') && read('deploy/pack.sh').includes('sha256sum'),
+  'Linux 打包脚本须自动生成 sha256');
 // 真实客户端 IP：容器 Nginx 躲在 Caddy/宝塔之后，不配 real_ip 会让所有请求共用
 // 同一个来源 IP —— 访问审计失真，且按 IP 限流会「一人触发、全员被拦」。
 assert.ok(nginxConf.includes('real_ip_header X-Forwarded-For') && nginxConf.includes('set_real_ip_from 172.16.0.0/12'),
