@@ -121,6 +121,44 @@ else
   ensure_value COOKIE_SECURE true
 fi
 
+# ---------------------------------------------------------------------------
+# HTTPS 由谁终止（备案通过后才用得上）：
+#   TLS_MODE=caddy     → compose 里的 caddy 容器接管 80/443，自动申请/续期证书
+#   TLS_MODE=external  → 宝塔或其它反代接管（默认），容器 Nginx 只听 127.0.0.1:8081
+# IP 直连模式下恒为 off：80 由容器 Nginx 独占，不可能也不该再套一层 TLS。
+# ---------------------------------------------------------------------------
+tls_mode="$(grep -E '^TLS_MODE=' .env.production | head -n1 | cut -d= -f2- || true)"
+[ -n "$tls_mode" ] || tls_mode="external"
+if [ "$ip_mode" = "1" ]; then
+  tls_mode="off"
+  ensure_value TLS_MODE off force
+else
+  ensure_value TLS_MODE "$tls_mode"
+  # SITE_DOMAIN 从 PUBLIC_ORIGIN 推导：Caddyfile 只认这个变量，换域名不用改文件
+  site_domain="${rest%%:*}"
+  ensure_value SITE_DOMAIN "$site_domain" force
+fi
+
+case "$tls_mode" in
+  caddy)
+    COMPOSE+=(--profile tls)
+    echo "  TLS 终止：caddy 容器（80/443，自动 Let's Encrypt，反代 nginx:8081）"
+    ;;
+  external)
+    echo "  TLS 终止：external（宝塔或其它反代接管 80/443，本容器只听 127.0.0.1:${NGINX_PORT:-8081}）"
+    ;;
+  *)
+    echo "  TLS 终止：off（IP 直连，容器 Nginx 独占 ${NGINX_PORT:-80}）"
+    ;;
+esac
+
+# 从 caddy 切回 external/off 时，遗留的 caddy 容器仍占着 80/443，
+# 必须停掉，否则宝塔或容器 Nginx 都会 Binding 失败。
+if [ "$tls_mode" != "caddy" ] && docker ps --format '{{.Names}}' 2>/dev/null | grep -qx photo-club-caddy; then
+  echo "  停止遗留的 photo-club-caddy（当前 TLS_MODE=${tls_mode}）"
+  docker stop photo-club-caddy >/dev/null 2>&1 || true
+fi
+
 [ -f public/web/index.html ] || { echo "ERROR: 缺少 public/web/index.html（请先构建前端产物）"; exit 1; }
 [ -f public/admin/index.html ] || { echo "ERROR: 缺少 public/admin/index.html"; exit 1; }
 
@@ -177,7 +215,11 @@ echo "==> 启动 API 与 Nginx"
 # --force-recreate 必须有：改了 nginx.conf / docker-compose.prod.yml 后，
 # docker compose 会认为「配置没变」而跳过重建，导致新配置永不生效
 # （历史故障：nginx 容器比 server 旧 17 小时，/uploads/ 新配置完全没生效 → 图片裂图）。
-"${COMPOSE[@]}" up -d --force-recreate server nginx
+if [ "$tls_mode" = "caddy" ]; then
+  "${COMPOSE[@]}" up -d --force-recreate server nginx caddy
+else
+  "${COMPOSE[@]}" up -d --force-recreate server nginx
+fi
 
 # 自检：确认 nginx 容器确实是本次重建的，且新配置已加载
 echo "==> 自检 nginx 配置是否已生效"
@@ -209,6 +251,8 @@ echo "部署完成（容器侧已就绪）："
 echo "  对外访问地址   ${PUBLIC_ORIGIN}/    与    ${PUBLIC_ORIGIN}/admin/"
 if [ "$ip_mode" = "1" ]; then
   echo "  对公网监听     ${NGINX_BIND}:${NGINX_PORT} → 容器 8081（Nginx 直连，未经过宝塔）"
+elif [ "$tls_mode" = "caddy" ]; then
+  echo "  HTTPS 终止     caddy 容器 80/443 → 容器 8081（Let's Encrypt 自动续期）"
 else
   echo "  宝塔反代目标   http://127.0.0.1:${NGINX_PORT}"
 fi
@@ -219,8 +263,15 @@ if [ "$ip_mode" = "1" ]; then
   echo "下一步（IP 内测模式，不需要装宝塔）："
   echo "  1) 云厂商防火墙放行 ${NGINX_PORT}"
   echo "  2) 浏览器访问 ${PUBLIC_ORIGIN}/ 与 ${PUBLIC_ORIGIN}/admin/"
-  echo "  3) 以后上正式域名：PUBLIC_ORIGIN 改成 https://域名，"
-  echo "     NGINX_BIND=127.0.0.1、NGINX_PORT=8081，再在宝塔建站 + SSL + 整站反代，重跑 ./deploy.sh"
+  echo "  3) 以后上正式域名：备案通过后把 PUBLIC_ORIGIN 改成 https://域名，"
+  echo "     TLS_MODE=caddy（推荐，自动证书）或 TLS_MODE=external（宝塔反代），重跑 ./deploy.sh"
+elif [ "$tls_mode" = "caddy" ]; then
+  echo "下一步（HTTPS 由 Caddy 自动完成，不需要宝塔）："
+  echo "  1) DNS A 记录把 ${SITE_DOMAIN} 指向本机公网 IP，等待解析生效"
+  echo "  2) 云厂商防火墙放行 80 与 443"
+  echo "  3) 浏览器访问 ${PUBLIC_ORIGIN}/ 与 ${PUBLIC_ORIGIN}/admin/"
+  echo "     首次访问会自动申请证书，约 10–30 秒；证书就绪前会返回 TLS 握手失败的提示"
+  echo "  4) 看证书签发过程： docker logs -f photo-club-caddy"
 else
   echo "下一步：域名与 HTTPS 需在宝塔面板完成"
   echo "  1) DNS 把域名解析到本机公网 IP"

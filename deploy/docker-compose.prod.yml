@@ -91,5 +91,35 @@ services:
       - server
     restart: unless-stopped
 
+  # ---------------------------------------------------------------------------
+  # TLS 终止（方案 A，可选）：TLS_MODE=caddy 时启用。
+  # 启用后 Caddy 独占 80/443 并自动申请/续期 Let's Encrypt 证书，
+  # 容器 Nginx 退回 127.0.0.1:8081 只做路径分发。
+  # 用 profiles 隔离：不显式加 --profile tls 时这个服务不会被创建，
+  # 所以「宝塔反代」「IP 直连」两种老模式完全不感知它的存在。
+  # ---------------------------------------------------------------------------
+  caddy:
+    image: caddy:2-alpine
+    container_name: photo-club-caddy
+    profiles: ["tls"]
+    environment:
+      # Caddyfile 里用 {$SITE_DOMAIN} 读取；由 deploy.sh 从 PUBLIC_ORIGIN 推导并写入 .env.production
+      SITE_DOMAIN: ${SITE_DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # 证书与 ACME 账号必须持久化：否则每次重建容器都要重新申请，
+      # Let's Encrypt 对同一域名有「每周 5 次」的签发频率限制，反复重建会被限流。
+      - photo_club_caddy_data:/data
+      - photo_club_caddy_config:/config
+    ports:
+      - "80:80"
+      - "443:443"
+    depends_on:
+      - nginx
+    restart: unless-stopped
+
 volumes:
   photo_club_mysql_data:
+  photo_club_caddy_data:
+  photo_club_caddy_config:

@@ -206,6 +206,21 @@ assert.ok(compose.includes('--default-authentication-plugin=mysql_native_passwor
 assert.ok(read('deploy/deploy.sh').includes("IDENTIFIED WITH mysql_native_password BY") &&
   read('deploy/deploy.sh').includes('校正应用数据库账号的认证插件'),
   'deploy.sh 须幂等校正 photo 账号的认证插件（老数据卷也能自愈）');
+// HTTPS 终止方案 A：Caddy 容器按 profile 隔离，只在 TLS_MODE=caddy 时启动，
+// 让「宝塔反代」「IP 直连」两种老模式完全不受影响。
+const caddyFile = read('deploy/Caddyfile');
+assert.ok(caddyFile.includes('{$SITE_DOMAIN}') && caddyFile.includes('reverse_proxy nginx:8081'),
+  'Caddyfile 须按 SITE_DOMAIN 反代到 compose 内的 nginx:8081');
+assert.ok(!/catpawsociety|catpaw\.art/.test(caddyFile), 'Caddyfile 不得写死域名，否则换域名要改文件');
+assert.ok(compose.includes('profiles: ["tls"]'), 'caddy 服务须用 profiles 隔离，避免影响现有两种上线方式');
+assert.ok(compose.includes('photo_club_caddy_data'), '证书卷须持久化，否则反复重建会触发 Let\'s Encrypt 签发限流');
+assert.ok(read('deploy/deploy.sh').includes('TLS_MODE') && read('deploy/deploy.sh').includes('--profile tls'),
+  'deploy.sh 须按 TLS_MODE 决定是否启用 caddy profile');
+assert.ok(envExample.includes('TLS_MODE=') && envExample.includes('SITE_DOMAIN='), '示例 env 须给出 TLS_MODE 与 SITE_DOMAIN');
+// 真实客户端 IP：容器 Nginx 躲在 Caddy/宝塔之后，不配 real_ip 会让所有请求共用
+// 同一个来源 IP —— 访问审计失真，且按 IP 限流会「一人触发、全员被拦」。
+assert.ok(nginxConf.includes('real_ip_header X-Forwarded-For') && nginxConf.includes('set_real_ip_from 172.16.0.0/12'),
+  'Nginx 须从 X-Forwarded-For 还原真实客户端 IP（Caddy / 宝塔反代场景）');
 assert.ok(read('apps/admin/vite.config.ts').includes("base: '/admin/'"), '后台构建 base 须为 /admin/');
 assert.ok(read('apps/admin/src/router/index.ts').includes('import.meta.env.BASE_URL'), '后台路由须使用 base');
 

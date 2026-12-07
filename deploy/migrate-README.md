@@ -48,16 +48,19 @@ docker compose -f docker-compose.prod.yml up -d mysql
 
 ## 以后换正式域名
 
-只改 `.env.production` 的两处，再重跑 `./deploy.sh`：
+只改 `.env.production`，再重跑 `./deploy.sh`：
 
 ```bash
 PUBLIC_ORIGIN=https://新域名     # 必须与浏览器地址栏完全一致，不带末尾斜杠
-NGINX_BIND=127.0.0.1             # 收回本机，交给宝塔反代
-NGINX_PORT=8081
+TLS_MODE=caddy                   # 推荐：包里自带 Caddy，自动申请并续期证书，不用装宝塔
+# TLS_MODE=external              # 或者：由宝塔建站 + SSL + 整站反代到 127.0.0.1:8081
 ```
 
-然后在宝塔建站 → 申请 SSL → 整站反代到 `http://127.0.0.1:8081`。
-`COOKIE_SECURE` 会随 https 自动恢复为 `true`。
+`NGINX_BIND` / `NGINX_PORT` / `SITE_DOMAIN` / `COOKIE_SECURE` 都会由 `deploy.sh` 按协议和域名自动推导，不用手填。
+换成 `https` 后 `COOKIE_SECURE` 自动恢复为 `true`。
+
+用 `TLS_MODE=caddy` 时前置条件是：**DNS 已解析到本机、安全组放行 80/443、域名已备案**。
+首次访问自动签发证书（约 10–30 秒），进度看 `docker logs -f photo-club-caddy`。
 
 
 ## 迁移完必须核对

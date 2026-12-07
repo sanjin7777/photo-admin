@@ -1,0 +1,39 @@
+# ---------------------------------------------------------------------------
+# 正式环境 TLS 终止（方案 A）：TLS_MODE=caddy
+#
+# 谁在用它：备案通过、域名解析到本机之后。Caddy 接管 80/443、自动申请并续期
+# Let's Encrypt 证书（到期前自动换，不需要人工介入），再整站反代到 compose 内部的
+# nginx:8081（容器 Nginx 此时只绑 127.0.0.1:8081，不占 80）。
+#
+# 域名来自 .env.production 的 SITE_DOMAIN，由 deploy.sh 从 PUBLIC_ORIGIN 自动推导，
+# 不要在这里写死域名，否则换域名又要改一次文件。
+#
+# 前置条件（缺一个都签不下证书）：
+#   1) 域名已解析到本机公网 IP（A 记录生效）
+#   2) 云厂商防火墙放行 80 与 443
+#   3) 域名已完成 ICP 备案（.cn + 境内服务器强制要求）
+# ---------------------------------------------------------------------------
+{
+	admin off
+	# 想收证书到期提醒就取消注释并填真实邮箱（不填也能正常签发）
+	# email you@example.com
+}
+
+{$SITE_DOMAIN} {
+	encode zstd gzip
+
+	# 反代到同 compose 网络的 nginx 服务；Host 头按 Caddy 默认保留原始域名，
+	# 后端 PUBLIC_ORIGIN 与它一致即可，不需要额外改写。
+	reverse_proxy nginx:8081
+
+	header {
+		# HSTS 在 TLS 终止层加；容器内 Nginx 那条只给 86400，这里给一年
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}

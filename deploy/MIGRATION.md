@@ -125,12 +125,40 @@ cd /www/wwwroot/photo-club/deploy
 
 ---
 
-## 五、域名与 HTTPS（宝塔）
+## 五、域名与 HTTPS（两种做法，二选一）
+
+证书必须有一个进程来管。本项目支持两种，用 `.env.production` 的 `TLS_MODE` 切换，**不要同时开**（80/443 只有一个进程能占）。
+
+### 方案 A：Caddy（不需要宝塔，推荐）
+
+```bash
+# .env.production
+PUBLIC_ORIGIN=https://www.example.cn
+TLS_MODE=caddy
+ACME_EMAIL=you@example.com      # 可选，只影响证书到期提醒
+./deploy.sh
+```
+
+`deploy.sh` 会从 `PUBLIC_ORIGIN` 推导 `SITE_DOMAIN`、把容器 Nginx 收回 `127.0.0.1:8081`、并启动 `caddy` 容器接管 80/443，证书由 Let's Encrypt 自动申请、到期前自动续期，不用再进面板点按钮。
+
+前置条件缺一不可：**域名 A 记录已指向本机公网 IP、安全组放行 80/443、已完成 ICP 备案**。首次访问会自动签发，约 10–30 秒；查看过程：
+
+```bash
+docker logs -f photo-club-caddy
+```
+
+证书存在 `photo_club_caddy_data` 卷里，重建容器不会重新申请（Let's Encrypt 对同一域名有每周 5 次签发上限）。
+
+### 方案 B：宝塔反代
 
 1. 新建站点，绑定新域名；
 2. 申请 Let's Encrypt 证书，开启「强制 HTTPS」；
 3. 该站点添加**整站反向代理**，目标 `http://127.0.0.1:8081`；
-4. 防火墙 / 安全组只放行 **80 / 443**。`8081` 和 `3307` 已只绑定 `127.0.0.1`，不要对公网开放。
+4. `.env.production` 里 `TLS_MODE=external`（留空也是它），重跑 `./deploy.sh` 会顺手停掉可能残留的 caddy 容器。
+
+无论哪种方案，防火墙 / 安全组只放行 **80 / 443**。`8081` 和 `3307` 已只绑定 `127.0.0.1`，不要对公网开放。
+
+> 两种方案都经过同一层容器 Nginx。它已从 `X-Forwarded-For` 还原真实客户端 IP（`set_real_ip_from` 只信任回环与私有网段），所以访问审计、报名 IP、按 IP 限流拿到的都是真实来源，不会因为多一层反代就退化成同一个 IP。
 
 在动 DNS 之前，先在本机验证：
 
