@@ -3324,4 +3324,57 @@ assert.ok(!/<img :src="url" alt="" class="h-full w-full object-cover" \/>/.test(
     '没有对接人时要有空态提示，否则看不出还能加');
 }
 
-console.log(`VERIFY_OK: 70 组断言通过（角色边界/导入/Mock/三块图区/模特独立建档/时段冲突/枚举对齐/邀请码/多名额/手机号移除/会员授予/图片上传/乱码修复/图片诊断/编辑弹窗回填/调账一步化/重置密码/3001修复/改密与强制改密/退款资金链与协议与限流/投票开放与状态回填/投票解耦与流水与报名展示/海报导出与二维码配置/网站与客服二维码/海报标题配置/前台双 Tab 与截止只读/优惠券/积分化与协议同意/注册隐藏与退款场次与权限日志/手动录入与后台易用性/后台整体优化/下拉选人与默认值与时段名额与导出/赠送积分/报名来源与退款渠道/投票图片灯箱/人工报名门槛/模特身高三围会员可见/场景库/会话延长与无操作提示/列表行内门槛与客户端票数手动刷新/投票直接关联模特与全系统去会员诱导/投票结果缩略图与名额名单弹窗/后台自助改密/场次模特照片取自模特库/海报设计器与版式持久化/双模特各自照片与服装/部署打包路径/工程化与真分页/昵称必显/幂等重放与冲突详情透传/普通用户待支付流程/近期排序与游客信息隐藏/取消后收款拦截与线下退款提示/每场人数比/海报多配色与设计器工作台/场次高度自适应与溢出修复/文字排版与效果与锁定及三栏布局/后台取消不受取消窗口限制/同场次内更换时间段/记住账号密码/已结束场次展示状态/驾驶舱代拍容量与下拉瘦身/后台列表图片可放大/KOL商务分区/KOL图表与链接与凭证与导入导出/模卡与海报尺寸与达人照片墙；DDL ${tables.length} 表 / 种子 ${seedTables.length} 表一致；双端能力名对齐`);
+// ---------------------------------------------------------------------------
+// 71. 换机迁移手册与脚本
+//   换服务器 / 换域名是「一年做一次、一次不能错」的操作，靠记忆执行必然出错，
+//   所以把流程与两条命令固化进仓库，并用断言锁住几个最贵的坑：
+//   · 在新库上跑 init-seed.sh 会重置线上会员密码
+//   · 先 deploy.sh 再 restore 会把 36 个迁移白跑一遍
+//   · dump 不指定 utf8mb4 中文直接乱码、不带 GTID 关掉就没法导入
+// ---------------------------------------------------------------------------
+{
+  const mig = read('deploy/MIGRATION.md');
+  assert.ok(mig.includes('dump-data.sh') && mig.includes('restore-data.sh'),
+    '迁移手册必须指明配套脚本，否则等于让人手敲 mysqldump');
+  assert.ok(mig.includes('PUBLIC_ORIGIN'),
+    '换域名时 PUBLIC_ORIGIN 是唯一必需改的配置，手册必须点出来');
+  assert.ok(mig.includes('init-seed.sh'),
+    '必须警告不要在新库跑 init-seed.sh —— 它会重置种子账号密码');
+  assert.ok(mig.includes('301'),
+    '旧域名要 301 到新域名，否则已打印海报上的二维码和聊天记录里的链接全废');
+  assert.ok(/没有绝对 URL|相对路径/.test(mig),
+    '手册要写清「不需要洗数据」的依据：库里存的是 /uploads/ 相对路径');
+  assert.ok(mig.includes('host-only'),
+    '换域名后所有人要重新登录一次，这是浏览器行为，必须提前说明避免被当成故障');
+
+  const dumper = read('deploy/dump-data.sh');
+  assert.ok(dumper.includes('mysqldump'), '导出脚本必须真的调 mysqldump');
+  assert.ok(dumper.includes('--single-transaction'), '导出用单事务快照，不能锁表影响线上写');
+  assert.ok(dumper.includes('--default-character-set=utf8mb4'),
+    '不显式指定字符集，中文会按 latin1 导出成乱码');
+  assert.ok(dumper.includes('--set-gtid-purged=OFF'),
+    '带 GTID 的 dump 导不进未启用 GTID 的目标库');
+  assert.ok(dumper.includes('Dump completed'),
+    '必须校验 dump 末尾，否则拿到被截断的文件也发现不了');
+  assert.ok(dumper.includes('schema_migrations'),
+    '必须确认 dump 含 schema_migrations，否则恢复后 36 个迁移会全部重跑');
+  assert.ok(dumper.includes('-C data uploads'),
+    '上传目录要打成 uploads/… 相对路径，恢复时才不用二次挪目录');
+  assert.ok(dumper.includes('manifest.txt'),
+    '要写对账清单，恢复端才能逐表核数而不是「看起来对」');
+
+  const restorer = read('deploy/restore-data.sh');
+  assert.ok(restorer.includes('--force'), '覆盖非空库必须是显式开关');
+  assert.ok(/目标库不是空的/.test(restorer),
+    '非空库要拒绝并说明原因，静默覆盖是最难挽回的事故');
+  assert.ok(restorer.includes('init-seed.sh'), '恢复脚本也要提醒不要跑 init-seed.sh');
+  assert.ok(restorer.includes('manifest'), '恢复侧要与 manifest 对账');
+  assert.ok(restorer.includes('<&3'),
+    '用 fd 3 读清单：循环体里调 docker 会吃掉 stdin，用 fd 0 会漏行');
+  assert.ok(restorer.includes('chmod 644'),
+    '恢复图片后要修权限，否则 Nginx 读不到、前台全裂图');
+  assert.ok(restorer.includes('ALTER USER'),
+    '账号密码与数据卷不一致时要给出可执行的修法，而不是只报错');
+}
+
+console.log(`VERIFY_OK: 71 组断言通过（换机迁移手册与脚本/角色边界/导入/Mock/三块图区/模特独立建档/时段冲突/枚举对齐/邀请码/多名额/手机号移除/会员授予/图片上传/乱码修复/图片诊断/编辑弹窗回填/调账一步化/重置密码/3001修复/改密与强制改密/退款资金链与协议与限流/投票开放与状态回填/投票解耦与流水与报名展示/海报导出与二维码配置/网站与客服二维码/海报标题配置/前台双 Tab 与截止只读/优惠券/积分化与协议同意/注册隐藏与退款场次与权限日志/手动录入与后台易用性/后台整体优化/下拉选人与默认值与时段名额与导出/赠送积分/报名来源与退款渠道/投票图片灯箱/人工报名门槛/模特身高三围会员可见/场景库/会话延长与无操作提示/列表行内门槛与客户端票数手动刷新/投票直接关联模特与全系统去会员诱导/投票结果缩略图与名额名单弹窗/后台自助改密/场次模特照片取自模特库/海报设计器与版式持久化/双模特各自照片与服装/部署打包路径/工程化与真分页/昵称必显/幂等重放与冲突详情透传/普通用户待支付流程/近期排序与游客信息隐藏/取消后收款拦截与线下退款提示/每场人数比/海报多配色与设计器工作台/场次高度自适应与溢出修复/文字排版与效果与锁定及三栏布局/后台取消不受取消窗口限制/同场次内更换时间段/记住账号密码/已结束场次展示状态/驾驶舱代拍容量与下拉瘦身/后台列表图片可放大/KOL商务分区/KOL图表与链接与凭证与导入导出/模卡与海报尺寸与达人照片墙；DDL ${tables.length} 表 / 种子 ${seedTables.length} 表一致；双端能力名对齐`);

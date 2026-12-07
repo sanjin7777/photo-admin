@@ -34,6 +34,9 @@ output/
 # 本机开发启动脚本（含本机 runtime 绝对路径，因人而异，不入库）
 .dev-*.ps1
 
+# 本机临时工作区（调研用的第三方仓库 clone、npm 缓存、一次性实验）
+.local/
+
 # 编辑器与系统文件
 .idea/
 .vscode/
