@@ -1124,6 +1124,13 @@ export function mountKol(app: Express): void {
       `${ORDER_SELECT} FROM kol_orders o WHERE o.id = ? LIMIT 1`, [req.params.id],
     );
     if (!rows[0]) throw new AppError(BIZ_CODES.RESOURCE_NOT_FOUND);
+    // 发布链接是这张单的交付凭证：完工之后再能增删，等于能把「发了/没发」改写成想要的样子
+    if (rows[0].status === 'COMPLETED') {
+      throw new AppError(BIZ_CODES.INVALID_PARAM, '已完成的商单不能修改发布链接；如需更正请先「撤销完成」');
+    }
+    if (rows[0].status === 'CANCELLED') {
+      throw new AppError(BIZ_CODES.INVALID_PARAM, '已取消的商单不能修改发布链接');
+    }
     const before = await linksOf(req.params.id);
 
     await withTransaction(async (conn) => {

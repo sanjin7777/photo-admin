@@ -297,11 +297,7 @@ export function mountKolExtra(app: Express): void {
     validateBody(kolOrderCommentSchema),
     asyncHandler(async (req, res) => {
       const p = req.body as KolOrderCommentPayload;
-      const [orderRows] = await pool.execute<RowDataPacket[]>(
-        'SELECT id FROM kol_orders WHERE id = ? LIMIT 1',
-        [req.params.id],
-      );
-      if (!orderRows.length) throw new AppError(BIZ_CODES.RESOURCE_NOT_FOUND, '商单不存在');
+      await assertOrderMutable(req.params.id, '新增沟通记录');
 
       const identity = getIdentity();
       // 作者快照：账号被停用或改名后，历史记录仍要能显示当时是谁写的
@@ -329,6 +325,7 @@ export function mountKolExtra(app: Express): void {
     '/orders/:id/comments/:commentId',
     write,
     asyncHandler(async (req, res) => {
+      await assertOrderMutable(req.params.id, '删除沟通记录');
       const [result] = await pool.execute<ResultSetHeader>(
         'DELETE FROM kol_order_comments WHERE id = ? AND order_id = ?',
         [req.params.commentId, req.params.id],
@@ -340,6 +337,27 @@ export function mountKolExtra(app: Express): void {
   );
 
   /* ===================== 付费推广 ===================== */
+
+  /**
+   * 「已完成 / 已取消」之后，这张单上的记录一律只读：沟通记录、推广费都是。
+   * 推广费是真金白银的成本，完工后再能补记/删记，等于能把真实利润改小；
+   * 沟通记录能改写「当时答应了什么」，事后翻记录就分不清是不是补的。
+   * 要改必须先「撤销完成」，让这次改动在审计里留下痕迹。
+   */
+  async function assertOrderMutable(orderId: string, what: string): Promise<void> {
+    const [rows] = await pool.execute<RowDataPacket[]>(
+      'SELECT status FROM kol_orders WHERE id = ? LIMIT 1',
+      [orderId],
+    );
+    const row = rows[0];
+    if (!row) throw new AppError(BIZ_CODES.RESOURCE_NOT_FOUND, '商单不存在');
+    if (row.status === 'COMPLETED') {
+      throw new AppError(BIZ_CODES.INVALID_PARAM, `已完成的商单不能${what}；如需更正请先「撤销完成」`);
+    }
+    if (row.status === 'CANCELLED') {
+      throw new AppError(BIZ_CODES.INVALID_PARAM, `已取消的商单不能${what}`);
+    }
+  }
 
   admin.get(
     '/orders/:id/promotions',
@@ -359,11 +377,7 @@ export function mountKolExtra(app: Express): void {
     validateBody(kolPaidPromotionSchema),
     asyncHandler(async (req, res) => {
       const p = req.body as KolPaidPromotionPayload;
-      const [orderRows] = await pool.execute<RowDataPacket[]>(
-        'SELECT id FROM kol_orders WHERE id = ? LIMIT 1',
-        [req.params.id],
-      );
-      if (!orderRows.length) throw new AppError(BIZ_CODES.RESOURCE_NOT_FOUND, '商单不存在');
+      await assertOrderMutable(req.params.id, '新增推广费');
       const [result] = await pool.execute<ResultSetHeader>(
         'INSERT INTO kol_paid_promotions (order_id, platform, amount_cent, note) VALUES (?, ?, ?, ?)',
         [req.params.id, p.platform, p.amountCent, p.note ?? null],
@@ -381,6 +395,7 @@ export function mountKolExtra(app: Express): void {
     '/orders/:id/promotions/:promotionId',
     write,
     asyncHandler(async (req, res) => {
+      await assertOrderMutable(req.params.id, '删除推广费');
       const [result] = await pool.execute<ResultSetHeader>(
         'DELETE FROM kol_paid_promotions WHERE id = ? AND order_id = ?',
         [req.params.promotionId, req.params.id],

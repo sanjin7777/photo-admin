@@ -330,6 +330,12 @@ const linkRows = ref<LinkRow[]>([]);
 
 const blankLink = (): LinkRow => ({ platform: 'XIAOHONGSHU', url: '', note: '' });
 
+/** 完工后发布链接是这段合作的交付凭证，只能看不能改；否则「发没发」可以被事后改写 */
+const linkLocked = computed(() => {
+  const s = linkOrder.value?.status;
+  return s === 'COMPLETED' || s === 'CANCELLED';
+});
+
 async function openLinks(o: KolOrderDto): Promise<void> {
   linkOrder.value = o;
   linkRows.value = [blankLink()];
@@ -548,6 +554,17 @@ const promoForm = reactive({ platform: 'XIAOHONGSHU' as KolPlatform, amountYuan:
 const promoSaving = ref(false);
 
 const promotionTotal = computed(() => promotions.value.reduce((s, p) => s + p.amountCent, 0));
+
+/**
+ * 已完成 / 已取消 = 这张单已经定稿：金额、推广费、发布链接、沟通记录一律只读。
+ * 沟通记录也一起锁，是因为它能改写「什么时候答应了什么」——
+ * 完工之后还能往里补一条，事后翻记录就分不清是当时说的还是后来补的。
+ * 要补记就先「撤销完成」，这一步本身会进审计。
+ */
+const detailLocked = computed(() => {
+  const s = detailOrder.value?.status;
+  return s === 'COMPLETED' || s === 'CANCELLED';
+});
 
 async function loadDetail(orderId: string): Promise<void> {
   detailLoading.value = true;
@@ -902,26 +919,32 @@ onMounted(async () => {
         <div class="rounded-lg bg-slate-50 p-2 text-xs text-slate-600">
           {{ linkOrder?.orderNo }} · {{ linkOrder?.kolNickname }} · {{ linkOrder?.title }}
         </div>
-        <p class="text-xs text-slate-500">
+        <p v-if="!linkLocked" class="text-xs text-slate-500">
           同一张商单可能在小红书、抖音、B 站各发一条，这里按平台逐条登记。
           保存是整组替换，删掉的链接会真的消失。
         </p>
+        <el-alert v-if="linkLocked" type="warning" :closable="false" show-icon
+          :title="linkOrder?.status === 'COMPLETED' ? '这张单已完成，发布链接已锁定，只能查看；如需更正请先「撤销完成」。' : '这张单已取消，发布链接仅可查看。'" />
 
         <div v-for="(row, i) in linkRows" :key="i" class="flex flex-wrap items-start gap-2">
-          <el-select v-model="row.platform" style="width: 128px" class="shrink-0">
+          <el-select v-model="row.platform" style="width: 128px" class="shrink-0" :disabled="linkLocked">
             <el-option v-for="(label, key) in SOCIAL_PLATFORM" :key="key" :label="label" :value="key" />
           </el-select>
-          <el-input v-model="row.url" placeholder="https://…（发布后的作品链接）" class="min-w-[220px] flex-1" />
-          <el-input v-model="row.note" placeholder="备注（选填）" class="min-w-[120px] flex-1" />
-          <el-button class="shrink-0" text type="danger" @click="removeLink(i)">删除</el-button>
+          <el-input v-model="row.url" placeholder="https://…（发布后的作品链接）" class="min-w-[220px] flex-1" :disabled="linkLocked" />
+          <el-input v-model="row.note" placeholder="备注（选填）" class="min-w-[120px] flex-1" :disabled="linkLocked" />
+          <el-button v-if="!linkLocked" class="shrink-0" text type="danger" @click="removeLink(i)">删除</el-button>
         </div>
 
-        <el-button size="small" plain @click="addLink">+ 再加一条</el-button>
+        <el-button v-if="!linkLocked" size="small" plain @click="addLink">+ 再加一条</el-button>
+        <p v-if="linkLocked && !linkRows.some((r) => r.url.trim())" class="text-xs text-slate-400">这张单没有登记过发布链接。</p>
       </div>
       <template #footer>
         <div class="flex justify-end gap-2">
-          <el-button @click="linkOpen = false">取消</el-button>
-          <el-button type="primary" :loading="linkSaving" @click="saveLinks">保存</el-button>
+          <el-button v-if="linkLocked" @click="linkOpen = false">关闭</el-button>
+          <template v-else>
+            <el-button @click="linkOpen = false">取消</el-button>
+            <el-button type="primary" :loading="linkSaving" @click="saveLinks">保存</el-button>
+          </template>
         </div>
       </template>
     </el-dialog>
@@ -1021,6 +1044,9 @@ onMounted(async () => {
             </p>
           </div>
 
+          <el-alert v-if="detailLocked" type="warning" :closable="false" show-icon
+            :title="detailOrder.status === 'COMPLETED' ? '这张单已完成，金额、沟通记录、推广费与发布链接均已锁定；如需更正请先「撤销完成」。' : '这张单已取消，金额与各项记录均不可再改。'" />
+
           <!-- 沟通记录 -->
           <div>
             <p class="mb-1 text-sm font-medium text-slate-800">沟通记录 <span class="text-xs font-normal text-slate-400">（{{ comments.length }}）</span></p>
@@ -1028,19 +1054,23 @@ onMounted(async () => {
               <div v-for="c in comments" :key="c.id" class="group rounded-lg border border-slate-100 px-2.5 py-1.5">
                 <div class="flex items-start justify-between gap-2">
                   <p class="whitespace-pre-wrap text-sm text-slate-800">{{ c.content }}</p>
-                  <el-button size="small" text type="danger" class="!opacity-0 group-hover:!opacity-100" @click="removeComment(c)">删除</el-button>
+                  <el-button v-if="!detailLocked" size="small" text type="danger" class="!opacity-0 group-hover:!opacity-100" @click="removeComment(c)">删除</el-button>
                 </div>
                 <p class="mt-0.5 text-[11px] text-slate-400">{{ c.authorName }} · {{ c.createdAt.slice(0, 16).replace('T', ' ') }}</p>
               </div>
               <p v-if="!comments.length" class="rounded-lg bg-slate-50 py-4 text-center text-xs text-slate-400">暂无沟通记录。记录只能追加与删除，不能编辑。</p>
             </div>
-            <div class="mt-1.5 flex gap-2">
+            <div v-if="!detailLocked" class="mt-1.5 flex gap-2">
               <el-input v-model="commentText" type="textarea" :rows="2" maxlength="1000" placeholder="例如：品牌确认选题，明天出脚本" @keyup.ctrl.enter="addComment" />
               <el-button type="primary" :loading="commentSaving" :disabled="!commentText.trim()" @click="addComment">添加</el-button>
             </div>
+            <p v-else class="mt-1.5 rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] text-amber-700">
+              这张单已完成，沟通记录已锁定；要补记请先「撤销完成」。
+            </p>
           </div>
 
           <!-- 付费推广 -->
+          <!-- 也可以在这里记推广费；完工后就连成本也锁死，避免事后改小利润 -->
           <div>
             <p class="mb-1 text-sm font-medium text-slate-800">
               付费推广记录 <span class="text-xs font-normal text-slate-400">（合计 {{ money(promotionTotal) }}）</span>
@@ -1050,11 +1080,11 @@ onMounted(async () => {
                 <span class="rounded bg-slate-100 px-1.5 py-0.5 text-xs">{{ SOCIAL_PLATFORM[p.platform] ?? p.platform }}</span>
                 <span class="font-medium">{{ money(p.amountCent) }}</span>
                 <span class="min-w-0 flex-1 truncate text-xs text-slate-500">{{ p.note || '—' }}</span>
-                <el-button size="small" text type="danger" class="!opacity-0 group-hover:!opacity-100" @click="removePromotion(p)">删除</el-button>
+                <el-button v-if="!detailLocked" size="small" text type="danger" class="!opacity-0 group-hover:!opacity-100" @click="removePromotion(p)">删除</el-button>
               </div>
               <p v-if="!promotions.length" class="rounded-lg bg-slate-50 py-3 text-center text-xs text-slate-400">暂无付费推广记录</p>
             </div>
-            <div class="mt-1.5 flex flex-wrap items-end gap-2">
+            <div v-if="!detailLocked" class="mt-1.5 flex flex-wrap items-end gap-2">
               <el-select v-model="promoForm.platform" class="!w-28">
                 <el-option v-for="(label, key) in SOCIAL_PLATFORM" :key="key" :label="label" :value="key" />
               </el-select>
@@ -1062,6 +1092,9 @@ onMounted(async () => {
               <el-input v-model="promoForm.note" placeholder="备注（投了什么）" class="!w-52" />
               <el-button :loading="promoSaving" @click="addPromotion">记一笔</el-button>
             </div>
+            <p v-else class="mt-1.5 rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] text-amber-700">
+              这张单已完成，推广费已锁定；要补记请先「撤销完成」。
+            </p>
             <p class="mt-1 text-[11px] text-slate-400">推广费不是收入，也不参与抽成计算，只用于统计这一单的真实投入。</p>
           </div>
         </template>
