@@ -147,6 +147,23 @@ for _ in $(seq 1 60); do
 done
 [ "$state" = "healthy" ] || { echo "ERROR: MySQL 未就绪，请检查 docker logs photo-club-mysql"; exit 1; }
 
+# ---------------------------------------------------------------------------
+# 应用账号认证插件：MySQL 8 默认 caching_sha2_password，而新版 mysql2 默认拒绝在明文连接上
+# 索取服务端 RSA 公钥，首连直接报
+#   Server requested authentication using caching_sha2_password, which needs the
+#   server's RSA public key ... set 'allowPublicKeyRetrieval' to 'true'
+# 结果是迁移与 API 全部连不上库（历史故障：新服务器首发部署卡在迁移这步）。
+# 容器内部走私有网络，统一固定成 mysql_native_password 最省事，客户端兼容性也最好。
+# 幂等：账号已存在时 ALTER 生效；重复执行无副作用。
+# ---------------------------------------------------------------------------
+echo "==> 校正应用数据库账号的认证插件（caching_sha2_password → mysql_native_password）"
+app_pw="$(grep -E '^MYSQL_PASSWORD=' .env.production | head -n1 | cut -d= -f2- || true)"
+if [ -n "$app_pw" ]; then
+  printf "ALTER USER 'photo'@'%%' IDENTIFIED WITH mysql_native_password BY '%s';\nFLUSH PRIVILEGES;\n" "$app_pw" \
+    | "${COMPOSE[@]}" exec -T mysql sh -c 'MYSQL_PWD=$MYSQL_ROOT_PASSWORD mysql -uroot' \
+    || echo "WARN: 未能调整 photo 账号认证插件；若迁移仍报 caching_sha2_password，请手动执行 ALTER USER"
+fi
+
 echo "==> 执行初始迁移（幂等，已执行版本自动跳过）"
 # 迁移失败必须中断部署：否则脚本会带着「迁移没跑」的状态继续往下走，
 # 用户看到的是「改了却没效果」，极难定位。

@@ -199,6 +199,13 @@ assert.ok(read('apps/server/src/config/env.ts').includes('COOKIE_SECURE'), 'env 
 assert.ok(read('apps/server/src/modules/auth/service.ts').includes('cookieSecure(env)'), '鉴权 Cookie 必须走 cookieSecure，不得硬编码 NODE_ENV');
 const envExample = read('deploy/.env.production.example');
 assert.ok(envExample.includes('PUBLIC_ORIGIN=') && envExample.includes('COOKIE_SECURE='), '示例 env 须给出 PUBLIC_ORIGIN 与 COOKIE_SECURE');
+// MySQL 8 默认 caching_sha2_password，新版 mysql2 拒绝在明文连接上取服务端 RSA 公钥 →
+// 首发部署会卡在迁移这步。容器内网统一固定 native 插件，并在 deploy.sh 里自愈已有账号。
+assert.ok(compose.includes('--default-authentication-plugin=mysql_native_password'),
+  'MySQL 默认认证插件须为 mysql_native_password，否则迁移连不上库');
+assert.ok(read('deploy/deploy.sh').includes("IDENTIFIED WITH mysql_native_password BY") &&
+  read('deploy/deploy.sh').includes('校正应用数据库账号的认证插件'),
+  'deploy.sh 须幂等校正 photo 账号的认证插件（老数据卷也能自愈）');
 assert.ok(read('apps/admin/vite.config.ts').includes("base: '/admin/'"), '后台构建 base 须为 /admin/');
 assert.ok(read('apps/admin/src/router/index.ts').includes('import.meta.env.BASE_URL'), '后台路由须使用 base');
 
