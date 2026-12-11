@@ -11,6 +11,8 @@
   "dependencies": {
     "@photo/shared": "file:../../packages/shared",
     "axios": "^1.7.7",
+    "gsap": "3.13.0",
+    "motion-v": "^2.14.0",
     "pinia": "^2.2.4",
     "vant": "^4.9.15",
     "vue": "^3.5.12",

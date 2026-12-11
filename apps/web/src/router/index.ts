@@ -29,6 +29,8 @@ const router = createRouter({
         { path: 'points', component: () => import('../views/PointsView.vue'), meta: { title: '积分明细' } },
         /** 设置：改密 / 退出 / 注销集中一页，危险操作与常规浏览隔离 */
         { path: 'settings', component: () => import('../views/SettingsView.vue'), meta: { title: '设置' } },
+        // 动效示例页：不挂导航，直接访问 /lab/motion 比对各种 Motion 效果
+        { path: 'lab/motion', component: () => import('../views/MotionLabView.vue'), meta: { public: true, title: '动效示例' } },
       ],
     },
     { path: '/:pathMatch(.*)*', redirect: '/' },

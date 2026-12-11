@@ -60,3 +60,488 @@ button { background-color: transparent; }
   to { opacity: 1; transform: none; }
 }
 .fade-up { animation: fade-up 0.25s ease-out both; }
+
+/* ======================================================================
+   动效层（motion）
+   - 参数只在这里定义，组件不得自写时长/缓动
+   - html[data-motion=off] 把时长压到 0.001ms：靠 both 填充的终态仍然即时生效
+   ====================================================================== */
+:root {
+  --m-1: 120ms;
+  --m-2: 180ms;
+  --m-3: 280ms;
+  --m-4: 420ms;
+  --m-5: 560ms;
+  --m-ease: cubic-bezier(.2, .7, .2, 1);
+  --m-ease-out: cubic-bezier(.16, 1, .3, 1);
+  --m-ease-pop: cubic-bezier(.34, 1.42, .64, 1);
+  /* off 时归零、slow 时放大：乘进每一次 animation/transition 的时长 */
+  --m-speed: 1;
+  --m-shift: 10px;
+}
+html[data-motion="slow"] { --m-speed: 2.6; }
+html[data-motion="off"] :where(*, *::before, *::after) {
+  animation-duration: .001ms !important;
+  animation-delay: 0s !important;
+  transition-duration: .001ms !important;
+  transition-delay: 0s !important;
+}
+html[data-motion="off"] .m-reveal { opacity: 1 !important; transform: none !important; }
+
+@keyframes m-rise {
+  from { opacity: 0; transform: translateY(var(--m-shift)); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes m-pop {
+  0% { transform: scale(.86); }
+  60% { transform: scale(1.06); }
+  100% { transform: scale(1); }
+}
+@keyframes m-ticket-in {
+  from { opacity: 0; transform: translateY(26px) scale(.985); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes m-tear {
+  from { transform: scaleX(.2); opacity: 0; }
+  to { transform: scaleX(1); opacity: 1; }
+}
+@keyframes m-stamp {
+  0% { opacity: 0; transform: rotate(-13deg) scale(2.2); }
+  55% { opacity: .92; transform: rotate(-13deg) scale(.94); }
+  75% { opacity: .92; transform: rotate(-13deg) scale(1.04); }
+  100% { opacity: .9; transform: rotate(-13deg) scale(1); }
+}
+@keyframes m-ink {
+  0% { opacity: .55; transform: scale(.5); }
+  100% { opacity: 0; transform: scale(1.9); }
+}
+@keyframes m-paw {
+  0%, 100% { transform: translateY(0) rotate(-2deg); }
+  45% { transform: translateY(-2px) rotate(2deg); }
+}
+
+/* 卡片/分区错峰入场：--i 由组件给序号 */
+.m-rise {
+  animation: m-rise calc(var(--m-4) * var(--m-speed)) var(--m-ease-out) both;
+  animation-delay: calc(var(--i, 0) * 55ms * var(--m-speed));
+}
+.m-pop { animation: m-pop calc(var(--m-3) * var(--m-speed)) var(--m-ease-pop) both; }
+
+/* 滚动进场：一次，滚回去不重播 */
+.m-reveal {
+  opacity: 0;
+  transform: translateY(var(--m-shift));
+  transition: opacity calc(var(--m-5) * var(--m-speed)) var(--m-ease-out),
+    transform calc(var(--m-5) * var(--m-speed)) var(--m-ease-out);
+}
+.m-reveal.is-revealed { opacity: 1; transform: none; }
+
+/* 页面转场（WebLayout 的 RouterView） */
+.m-route-enter-active { transition: opacity calc(var(--m-3) * var(--m-speed)) var(--m-ease-out), transform calc(var(--m-3) * var(--m-speed)) var(--m-ease-out); }
+.m-route-leave-active { transition: opacity calc(var(--m-1) * var(--m-speed)) linear; }
+.m-route-enter-from { opacity: 0; transform: translateY(6px); }
+.m-route-leave-to { opacity: 0; }
+
+/* 双 Tab 交叉淡入：离场的列表绝对定位，避免高度塌陷导致滚动跳动 */
+.m-cross-enter-active { transition: opacity calc(var(--m-2) * var(--m-speed)) var(--m-ease-out), transform calc(var(--m-2) * var(--m-speed)) var(--m-ease-out); }
+.m-cross-leave-active { position: absolute; inset-inline: 0; top: 0; transition: opacity calc(var(--m-1) * var(--m-speed)) linear; }
+.m-cross-enter-from { opacity: 0; transform: translateY(4px); }
+.m-cross-leave-to { opacity: 0; }
+
+/* 列表→详情的共享封面浮层 */
+.m-fly {
+  position: fixed;
+  z-index: 200;
+  object-fit: cover;
+  border-radius: 16px;
+  pointer-events: none;
+  will-change: left, top, width, height;
+  box-shadow: 0 18px 40px -18px rgba(15, 23, 42, .45);
+}
+
+/* 票根出票 */
+.m-ticket { animation: m-ticket-in calc(var(--m-5) * var(--m-speed)) var(--m-ease-out) both; }
+.m-tear { transform-origin: left center; animation: m-tear calc(var(--m-4) * var(--m-speed)) var(--m-ease-out) both; animation-delay: calc(200ms * var(--m-speed)); }
+.m-tear-r { transform-origin: right center; animation-delay: calc(240ms * var(--m-speed)); }
+.m-stamp { animation: m-stamp calc(360ms * var(--m-speed)) var(--m-ease-pop) both; animation-delay: calc(720ms * var(--m-speed)); }
+.m-stamp-ink { animation: m-ink calc(520ms * var(--m-speed)) ease-out both; animation-delay: calc(760ms * var(--m-speed)); }
+.m-paw { animation: m-paw 1.6s var(--m-ease) infinite; animation-delay: calc(1.05s * var(--m-speed)); }
+
+/* 猫爪印章本体：用多重径向渐变做油墨颗粒，不用图片。
+   --stamp-rgb 决定墨色：确认=品牌红、候补=赭黄、作废=灰（虚线框，一眼看出不能用） */
+.stamp {
+  --stamp-rgb: 190, 18, 60;
+  position: absolute;
+  right: 12px;
+  bottom: 48px;
+  width: 84px;
+  height: 84px;
+  display: grid;
+  place-items: center;
+  border-radius: 9999px;
+  border: 2px solid rgba(var(--stamp-rgb), .85);
+  color: rgba(var(--stamp-rgb), .95);
+  transform: rotate(-13deg);
+  mix-blend-mode: multiply;
+  background:
+    radial-gradient(circle at 28% 26%, rgba(var(--stamp-rgb), .26), transparent 52%),
+    radial-gradient(circle at 72% 68%, rgba(var(--stamp-rgb), .2), transparent 58%),
+    radial-gradient(circle at 50% 50%, rgba(var(--stamp-rgb), .08), transparent 72%);
+  box-shadow: inset 0 0 0 1px rgba(var(--stamp-rgb), .22);
+  pointer-events: none;
+}
+.stamp--warn { --stamp-rgb: 161, 98, 7; }
+.stamp--void { --stamp-rgb: 124, 118, 110; transform: rotate(-9deg); }
+.stamp--void { border-style: dashed; }
+.stamp::before {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border-radius: 9999px;
+  border: 1px solid rgba(var(--stamp-rgb), .32);
+}
+.stamp::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border-radius: 9999px;
+  border: 1px dashed rgba(var(--stamp-rgb), .35);
+}
+.stamp--void::after { border-style: solid; opacity: .28; }
+.stamp--void .stamp__ink { opacity: 0 !important; }
+.stamp__label { font-size: 8.5px; letter-spacing: .2em; font-weight: 700; line-height: 1.35; text-align: center; }
+.stamp__ink { position: absolute; inset: 0; border-radius: 9999px; background: radial-gradient(circle, rgba(var(--stamp-rgb), .5), transparent 62%); }
+
+.m-poster-wash {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(180deg, #fffdf9 0%, #f3ede3 100%);
+  box-shadow: inset 0 0 60px rgb(255 255 255 / .9);
+}
+.m-poster-streak {
+  position: absolute;
+  top: -22%;
+  bottom: -22%;
+  left: 0;
+  width: 30%;
+  pointer-events: none;
+  border-radius: 9999px;
+  background: linear-gradient(
+    100deg,
+    transparent 0%,
+    rgb(255 255 255 / 0.5) 26%,
+    rgb(255 255 255 / 0.95) 47%,
+    rgb(255 255 255 / 1) 52%,
+    rgb(255 255 255 / 0.5) 72%,
+    transparent 100%
+  );
+  filter: blur(8px);
+  mix-blend-mode: overlay;
+  opacity: 0;
+  transform: translateX(-120%);
+  will-change: transform, opacity;
+}
+html[data-motion="off"] .m-poster-wash,
+html[data-motion="off"] .m-poster-streak { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .m-poster-streak { display: none; }
+}
+
+/* 图片 blur-up */
+.m-blur img { filter: blur(12px); transform: scale(1.02); transition: filter calc(var(--m-5) * var(--m-speed)) var(--m-ease), transform calc(var(--m-5) * var(--m-speed)) var(--m-ease); }
+.m-blur img.is-ready { filter: none; transform: none; }
+
+/* 投票结果条 */
+.m-bar {
+  transform-origin: left center;
+  transform: scaleX(var(--r, 0));
+  transition: transform calc(var(--m-5) * var(--m-speed)) var(--m-ease-out);
+}
+
+/* 提交按钮的成功态：勾 + 微光 */
+@keyframes m-glow {
+  0% { box-shadow: 0 0 0 0 rgba(190, 18, 60, .35); }
+  100% { box-shadow: 0 0 0 14px rgba(190, 18, 60, 0); }
+}
+.m-glow { animation: m-glow calc(700ms * var(--m-speed)) ease-out both; }
+
+/* ============================================================
+   列表骨架：只闪一条扫光，形状与真实卡片一致（不跳版）
+   ============================================================ */
+.sk {
+  position: relative;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #efebe4;
+}
+.sk::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / .7), transparent);
+  animation: sk-sweep 1.6s var(--ease-out, ease-in-out) infinite;
+}
+.sk-cover { border-radius: 0; background: #eae4da; }
+.sk-cover::after { animation-duration: 2.2s; }
+@keyframes sk-sweep {
+  0% { transform: translateX(-100%); }
+  55%, 100% { transform: translateX(100%); }
+}
+/* 关闭动效 / 系统偏好减少动态：静止的柔和底色 */
+@media (prefers-reduced-motion: reduce) {
+  .sk::after { animation: none; opacity: 0; }
+}
+
+/* ============================================================
+   卡片 hover：抬起 + 封面缓推 + 斜向扫光 + CTA 箭头入场
+   ============================================================ */
+.ev-card {
+  transition:
+    transform .34s cubic-bezier(.22, .61, .36, 1),
+    box-shadow .34s cubic-bezier(.22, .61, .36, 1),
+    border-color .34s ease;
+}
+.ev-card:hover { transform: translateY(-4px); }
+.ev-card__cover-img {
+  transition: transform .55s cubic-bezier(.22, .61, .36, 1), filter .34s ease;
+}
+.ev-card__sheen {
+  position: absolute;
+  inset: -40% -20%;
+  pointer-events: none;
+  background: linear-gradient(105deg, transparent 38%, rgb(255 255 255 / .55) 50%, transparent 62%);
+  transform: translateX(-70%);
+  opacity: 0;
+  transition: transform .7s cubic-bezier(.22, .61, .36, 1), opacity .3s ease;
+}
+.ev-card:hover .ev-card__sheen { transform: translateX(70%); opacity: 1; }
+.ev-card:hover .ev-card__cover-img { transform: scale(1.045); }
+.ev-card__cta-arrow {
+  display: inline-block;
+  transform: translateX(-4px);
+  opacity: 0;
+  transition: transform .3s cubic-bezier(.22, .61, .36, 1), opacity .25s ease;
+}
+.ev-card:hover .ev-card__cta-arrow { transform: translateX(0); opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .ev-card, .ev-card__cover-img, .ev-card__sheen, .ev-card__cta-arrow { transition: none; }
+  .ev-card:hover { transform: none; }
+  .ev-card:hover .ev-card__cover-img { transform: none; }
+  .ev-card:hover .ev-card__cta-arrow { opacity: 1; transform: none; }
+  .ev-card:hover .ev-card__sheen { display: none; }
+}
+html[data-motion="off"] .ev-card,
+html[data-motion="off"] .ev-card__cover-img,
+html[data-motion="off"] .ev-card__sheen,
+html[data-motion="off"] .ev-card__cta-arrow { transition: none; }
+html[data-motion="off"] .ev-card:hover { transform: none; }
+html[data-motion="off"] .ev-card:hover .ev-card__cover-img { transform: none; }
+html[data-motion="off"] .ev-card:hover .ev-card__sheen { display: none; }
+html[data-motion="off"] .ev-card:hover .ev-card__cta-arrow { opacity: 1; transform: none; }
+html[data-motion="off"] .sk::after { animation: none; opacity: 0; }
+
+/* ============================================================
+   灯箱：图片切换淡入 + 拖动跟手
+   ============================================================ */
+.swap-enter-active { transition: opacity .2s ease, transform .28s cubic-bezier(.22, .61, .36, 1); }
+.swap-leave-active { transition: opacity .12s ease; }
+.swap-enter-from { opacity: 0; transform: scale(.985); }
+.swap-leave-to { opacity: 0; }
+
+/* ============================================================
+   时段列表的滑动选中框：整个描边在行与行之间滑动
+   ============================================================ */
+.sess-ring {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 64px;
+  border: 2px solid rgb(190 18 60 / 0.9);
+  border-radius: 12px;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 2;
+  transition: transform .42s cubic-bezier(.22, .61, .36, 1), height .3s ease, opacity .2s ease;
+  will-change: transform;
+}
+html[data-motion="off"] .sess-ring { transition: none; }
+
+/* ============================================================
+   吸底登记条：滚动向下时收成一行，回滚时展开（仅手机）
+   ============================================================ */
+@media (max-width: 767px) {
+  .settle-bar { transition: padding .28s cubic-bezier(.22, .61, .36, 1), box-shadow .28s ease; }
+  .settle-hint {
+    overflow: hidden;
+    max-height: 24px;
+    opacity: 1;
+    transition: max-height .28s cubic-bezier(.22, .61, .36, 1), opacity .2s ease;
+  }
+  .settle-bar.is-collapsed { padding-top: 8px; padding-bottom: 8px; }
+  .settle-bar.is-collapsed .settle-hint { max-height: 0; opacity: 0; }
+  .settle-bar.is-collapsed .settle-price { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .settle-bar, .settle-hint { transition: none; }
+}
+
+/* ============================================================
+   登记成功弹层：卡片弹入 + 状态章轻弹 + 明细逐行落位
+   ============================================================ */
+@keyframes succ-pop {
+  from { opacity: 0; transform: translateY(18px) scale(.965); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes succ-chip {
+  0% { opacity: 0; transform: scale(.72); }
+  62% { opacity: 1; transform: scale(1.06); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes succ-row {
+  from { opacity: 0; transform: translateY(7px); }
+  to { opacity: 1; transform: none; }
+}
+
+.succ-card { animation: succ-pop .52s cubic-bezier(.16, 1, .3, 1) both; }
+.succ-chip { opacity: 0; animation: succ-chip .5s cubic-bezier(.22, 1, .36, 1) .2s forwards; }
+.succ-row { opacity: 0; animation: succ-row .48s cubic-bezier(.16, 1, .3, 1) forwards; animation-delay: calc(.24s + var(--i, 0) * .055s); }
+
+.succ-notch {
+  position: absolute;
+  top: -7px;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #221D18;
+  box-shadow: inset 0 0 0 1px rgba(232, 227, 219, .18);
+}
+
+.succ-enter-active { transition: opacity .2s ease; }
+.succ-leave-active { transition: opacity .16s ease; }
+.succ-enter-from, .succ-leave-to { opacity: 0; }
+
+html[data-motion="off"] .succ-card,
+html[data-motion="off"] .succ-chip,
+html[data-motion="off"] .succ-row { animation: none; opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .succ-card, .succ-chip, .succ-row { animation: none; opacity: 1; }
+}
+
+/* ============================================================
+   图片骨架微光（CSS 无限循环，比 JS 驱动更省）
+   ============================================================ */
+.m-image__shimmer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(100deg, transparent 18%, rgb(255 255 255 / .62) 46%, transparent 74%);
+  animation: m-image-shimmer 1.7s ease-in-out infinite;
+}
+@keyframes m-image-shimmer {
+  0%, 100% { opacity: .85; transform: translateX(-16%); }
+  50% { opacity: .35; transform: translateX(16%); }
+}
+html[data-motion="off"] .m-image__shimmer { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .m-image__shimmer { animation: none; opacity: .5; transform: none; }
+}
+
+/* 卡片按压：比悬停更“实”，点下去有回弹 */
+.ev-card:active { transform: translateY(-1px) scale(.994); transition-duration: .12s; }
+html[data-motion="off"] .ev-card:active { transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  .ev-card:active { transform: none; }
+}
+
+
+/* ---- 登录页背景爪印（静态也有，动效靠 Motion 入场） ---- */
+.login-paw { position: absolute; color: rgb(190 18 60 / 0.16); }
+.login-paw--big { top: 4%; right: -36px; width: 216px; }
+.login-paw--small { bottom: 3%; left: -26px; width: 128px; color: rgb(26 24 21 / 0.09); }
+
+/* ---- 详情页海报骨架（数据回来前的纸） ---- */
+.poster-skeleton {
+  margin-top: 0.75rem;
+  height: 248px;
+  border-radius: 1rem;
+  background: linear-gradient(180deg, #f4eee4, #e9e1d4);
+  position: relative;
+  overflow: hidden;
+}
+.poster-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 32%, rgba(255, 255, 255, 0.6) 50%, transparent 68%);
+  background-size: 220% 100%;
+  animation: m-image-shimmer 1.7s linear infinite;
+}
+@media (min-width: 768px) {
+  .poster-skeleton { height: 300px; }
+}
+
+/* ---- 场次卡片的 3D「纸片」 ---- */
+.ev-grid { perspective: 1400px; perspective-origin: 50% 30%; }
+.ev-plane { transform-style: preserve-3d; will-change: transform; }
+
+/* ---- 移动端横向轮播：一张一张左右滑，下一张露一角 ---- */
+.ev-carousel {
+  display: flex !important;
+  flex-direction: row;
+  gap: 14px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  margin: 0 -16px;
+  padding: 4px 16px 8px;
+  scroll-snap-type: x mandatory;
+  scroll-padding-left: 16px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+.ev-carousel::-webkit-scrollbar { display: none; }
+.ev-carousel__slide {
+  flex: 0 0 84%;
+  max-width: 340px;
+  scroll-snap-align: center;
+}
+.ev-carousel__dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 12px;
+}
+.ev-carousel__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: #D8D0C4;
+  transition: width .22s ease, background .22s ease;
+}
+.ev-carousel__dot.is-on { width: 18px; background: #1A1815; }
+/* 卡片堆里同理：不要 blur 底图，海报两侧留干净的纸色 */
+/* 轮播里的封面别用 blur 底图铺满：contain 的海报两侧会露出一片彩色糊影 */
+.ev-carousel .ev-card__media .m-image > img[aria-hidden="true"] { opacity: 0; }
+html[data-motion="off"] .ev-carousel { scroll-snap-type: none; }
+.ev-card { will-change: transform; transform-style: preserve-3d; }
+
+.ev-card__glare {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    260px circle at var(--gx, 50%) var(--gy, 50%),
+    rgba(255, 255, 255, 0.62),
+    rgba(255, 255, 255, 0.18) 42%,
+    transparent 68%
+  );
+  mix-blend-mode: screen;
+}
+html[data-motion="off"] .ev-card__glare { display: none; }
+

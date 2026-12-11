@@ -1,14 +1,42 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
 import { useBreakpoint } from '../composables/useBreakpoint';
 import { useUiStore } from '../stores/ui';
 import { useSessionStore } from '../stores/session';
+import { gsap, motionOn } from '../motion';
+import { AnimatePresence, motion } from 'motion-v';
+import { SPRING, motionActive, pageTransition } from '../motion/mv';
 
 const { isMobile, isDesktop } = useBreakpoint();
 const ui = useUiStore();
 const session = useSessionStore();
 const route = useRoute();
+
+/** 换页时顶部扫过的一条「胶片走带」细线，替代生硬的整页刷新感 */
+const strip = ref<HTMLElement | null>(null);
+function sweep(): void {
+  if (!motionOn() || !strip.value) return;
+  gsap
+    .timeline()
+    .set(strip.value, { scaleX: 0, opacity: 1, transformOrigin: 'left center' })
+    .to(strip.value, { scaleX: 1, duration: 0.5, ease: 'power3.inOut' })
+    .to(strip.value, { opacity: 0, duration: 0.28 }, '+=0.04');
+}
+watch(() => route.path, sweep, { flush: 'post' });
+
+/** 首屏「胶片显影」：整页从半透明浮上来，只在第一次加载播一次 */
+const shell = ref<HTMLElement | null>(null);
+onMounted(() => {
+  if (motionOn() && shell.value) {
+    gsap.from(shell.value, { opacity: 0, duration: 0.7, ease: 'power2.out' });
+  }
+});
+
+/** 路由进出场：交给 Motion 的 AnimatePresence（弹簧 + 轻微虚化），时长跟随全局降级开关 */
+const MDiv = motion.div;
+const motionAllowed = motionActive();
+const pageAnim = pageTransition(motionAllowed);
 
 /**
  * 底部 tab 图标（24×24 线性图标，stroke 随 currentColor 变化）。
@@ -53,7 +81,9 @@ const avatarText = computed(() => (session.user?.nickname ?? '游').slice(0, 1))
 </script>
 
 <template>
-  <div class="min-h-dvh bg-slate-50">
+  <div ref="shell" class="min-h-dvh bg-slate-50">
+    <!-- 换页时顶部扫过的胶片走带细线 -->
+    <div ref="strip" class="pointer-events-none fixed inset-x-0 top-0 z-[60] h-[2px] origin-left bg-brand/70 opacity-0" />
     <!-- PC 顶部导航 -->
     <header class="sticky top-0 z-30 hidden border-b border-slate-200 bg-white/90 backdrop-blur md:block">
       <div class="mx-auto flex max-w-6xl items-center gap-8 px-6 py-3">
@@ -63,9 +93,12 @@ const avatarText = computed(() => (session.user?.nickname ?? '游').slice(0, 1))
         </RouterLink>
         <nav class="flex gap-1 text-sm">
           <RouterLink v-for="m in menus" :key="m.to" :to="m.to"
-            class="rounded-lg px-3 py-1.5 transition"
-            :class="active(m.to) ? 'bg-brand-50 font-medium text-brand-soft' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'">
-            {{ m.label }}
+            class="relative rounded-lg px-3 py-1.5 transition"
+            :class="active(m.to) ? 'font-medium text-brand-soft' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'">
+            <!-- 选中态底片：跨 tab 用一个 layoutId 滑动，而不是各 tab 自己淡入淡出 -->
+            <MDiv v-if="active(m.to) && motionAllowed" layout-id="nav-pill"
+              class="absolute inset-0 rounded-lg bg-brand-50" :transition="SPRING.snappy" />
+            <span class="relative">{{ m.label }}</span>
           </RouterLink>
         </nav>
         <RouterLink :to="session.user ? '/profile' : '/login'" class="ml-auto flex items-center gap-2 text-sm text-slate-600 hover:text-slate-900">
@@ -108,7 +141,20 @@ const avatarText = computed(() => (session.user?.nickname ?? '游').slice(0, 1))
     </div>
 
     <main :class="isDesktop ? 'mx-auto max-w-6xl px-6' : 'px-3'" class="pb-24 pt-4 md:pb-10">
-      <RouterView />
+      <!-- 页面转场：Motion 的 AnimatePresence（进场浮起 + 去虚化，离场快速上滑） -->
+      <RouterView v-slot="{ Component, route: current }">
+        <AnimatePresence mode="wait" :initial="false">
+          <MDiv
+            :key="current.path"
+            :initial="pageAnim.initial"
+            :animate="pageAnim.animate"
+            :exit="pageAnim.exit"
+            :transition="pageAnim.transition"
+          >
+            <component :is="Component" />
+          </MDiv>
+        </AnimatePresence>
+      </RouterView>
     </main>
 
     <!-- 页脚：备案号与协议入口为对外公示要求，须保持可见 -->
@@ -126,14 +172,19 @@ const avatarText = computed(() => (session.user?.nickname ?? '游').slice(0, 1))
     <!-- 移动端底部导航：图标 + 文字，高度 4rem（原 3.25rem 偏矮，图标放不下） -->
     <nav v-if="isMobile" class="safe-bottom fixed bottom-0 left-0 right-0 z-40 flex border-t border-slate-200 bg-white/95 backdrop-blur md:hidden">
       <RouterLink v-for="m in menus" :key="m.to" :to="m.to"
-        class="flex h-16 flex-1 flex-col items-center justify-center gap-1 text-[11px] leading-none transition"
+        class="relative flex h-16 flex-1 flex-col items-center justify-center gap-1 text-[11px] leading-none transition"
         :class="active(m.to) ? 'font-medium text-brand-soft' : 'text-slate-500'">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-          :stroke-width="active(m.to) ? 2.2 : 1.8" stroke-linecap="round" stroke-linejoin="round"
-          class="h-[22px] w-[22px]" aria-hidden="true">
-          <path v-for="(d, i) in m.icon" :key="i" :d="d" />
-        </svg>
-        <span>{{ m.label }}</span>
+        <!-- 底部导航的选中光斑：同样用 layoutId 在 tab 之间滑动 -->
+        <MDiv v-if="active(m.to) && motionAllowed" layout-id="tab-halo"
+          class="absolute inset-x-4 inset-y-1 rounded-2xl bg-brand-50" :transition="SPRING.snappy" />
+        <span class="relative flex flex-col items-center gap-1">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            :stroke-width="active(m.to) ? 2.2 : 1.8" stroke-linecap="round" stroke-linejoin="round"
+            class="h-[22px] w-[22px]" aria-hidden="true">
+            <path v-for="(d, i) in m.icon" :key="i" :d="d" />
+          </svg>
+          <span>{{ m.label }}</span>
+        </span>
       </RouterLink>
     </nav>
   </div>

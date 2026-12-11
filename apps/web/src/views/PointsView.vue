@@ -9,6 +9,7 @@ import { computed, onMounted, ref } from 'vue';
 import type { BalanceTransactionDto, BalanceViewDto } from '@photo/shared';
 import { formatPoints, labelOf } from '@photo/shared';
 import { api } from '../api';
+import MCount from '../components/MCount.vue';
 import { useSessionStore } from '../stores/session';
 import { useUiStore } from '../stores/ui';
 
@@ -58,7 +59,7 @@ onMounted(async () => {
       <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-card">
         <p class="text-xs text-slate-500">可用积分</p>
         <p class="mt-1 text-3xl font-semibold tracking-tight text-slate-900">
-          {{ formatPoints(available) }}<span class="ml-1 text-sm font-normal text-slate-500">积分</span>
+          <MCount :value="available" :format="formatPoints" /><span class="ml-1 text-sm font-normal text-slate-500">积分</span>
         </p>
         <div class="mt-3 flex flex-wrap gap-1.5">
           <span class="chip bg-slate-100 text-slate-600">冻结 {{ formatPoints(frozen) }}</span>

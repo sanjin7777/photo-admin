@@ -1,11 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
+import { motion } from 'motion-v';
+import { SPRING } from '../motion/mv';
+
+const MDiv = motion.div;
 import { useRoute } from 'vue-router';
 import type { VoteCampaignDto, VoteResultDto } from '@photo/shared';
 import { api } from '../api';
 import { useUiStore } from '../stores/ui';
 import { useSessionStore } from '../stores/session';
+import MImage from '../components/MImage.vue';
 import ImageLightbox from '../components/ImageLightbox.vue';
+import MCount from '../components/MCount.vue';
 import ModelInfoDialog from '../components/ModelInfoDialog.vue';
 
 const route = useRoute();
@@ -120,12 +126,12 @@ async function cast(): Promise<void> {
       <!-- 选项：有图走大图卡，无图回退纯文字卡。整卡点击选择，左上角放大镜单独放大 -->
       <div class="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2" :class="hasImage ? '' : 'sm:grid-cols-3'">
         <div v-for="o in campaign.options" :key="o.id"
-          class="cursor-pointer overflow-hidden rounded-2xl border bg-white text-left shadow-card transition"
+          class="cursor-pointer overflow-hidden rounded-2xl border bg-white text-left shadow-card transition-transform duration-200 active:scale-[.98]"
           :class="chosen === o.id ? 'border-brand ring-2 ring-brand/20' : 'border-slate-200 hover:border-slate-300'"
           role="button" tabindex="0"
           @click="chosen = o.id" @keydown.enter.prevent="chosen = o.id" @keydown.space.prevent="chosen = o.id">
           <div v-if="hasImage" class="relative aspect-[4/3] w-full overflow-hidden bg-slate-50">
-            <img v-if="o.imageUrl" :src="o.imageUrl" :alt="o.name" class="h-full w-full object-contain" loading="lazy" />
+            <MImage v-if="o.imageUrl" :src="o.imageUrl" :alt="o.name" fit="contain" />
             <div v-else class="flex h-full items-center justify-center text-xs text-slate-500">暂无图片</div>
             <button v-if="o.imageUrl" type="button"
               class="absolute left-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-slate-900/55 text-white backdrop-blur transition hover:bg-slate-900/75"
@@ -135,7 +141,7 @@ async function cast(): Promise<void> {
               </svg>
             </button>
             <span v-if="chosen === o.id"
-              class="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full bg-brand text-sm font-bold text-white">✓</span>
+              class="m-pop absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full bg-brand text-sm font-bold text-white">✓</span>
           </div>
           <div class="p-3">
             <p class="text-sm font-medium text-slate-900">{{ o.name }}</p>
@@ -175,15 +181,21 @@ async function cast(): Promise<void> {
           <div class="flex items-center justify-between gap-2 text-sm text-slate-700">
             <div class="flex min-w-0 items-center gap-2">
               <div class="relative h-10 w-10 shrink-0 overflow-hidden rounded-md border border-slate-200 bg-slate-50">
-                <img v-if="optionImageOf(o.optionId)" :src="optionImageOf(o.optionId)" alt="" class="h-full w-full object-cover" />
+                <MImage v-if="optionImageOf(o.optionId)" :src="optionImageOf(o.optionId)" alt="" :shimmer="false" failed-text="" />
                 <span v-else class="absolute inset-0 flex items-center justify-center text-[11px] text-slate-500">无图</span>
               </div>
               <span class="truncate">{{ o.name }}<span v-if="o.optionId === campaign.myOptionId" class="ml-1 text-xs text-brand">你投的</span></span>
             </div>
-            <span class="shrink-0 tabular-nums">{{ o.voteCount ?? '—' }}{{ o.ratio == null ? '' : ` (${(o.ratio * 100).toFixed(1)}%)` }}</span>
+            <span class="shrink-0 tabular-nums"><MCount :value="o.voteCount" />{{ o.ratio == null ? '' : ` (${(o.ratio * 100).toFixed(1)}%)` }}</span>
           </div>
           <div class="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100">
-            <div class="h-full rounded-full bg-brand" :style="{ width: `${Math.round((o.ratio ?? 0) * 100)}%` }" />
+            <MDiv
+              class="h-full w-full origin-left rounded-full bg-brand"
+              :initial="{ scaleX: 0 }"
+              :while-in-view="{ scaleX: Math.max(0.008, o.ratio ?? 0) }"
+              :viewport="{ once: true, amount: 0.6 }"
+              :transition="{ ...SPRING.glide, delay: 0.06 }"
+            />
           </div>
         </div>
       </div>

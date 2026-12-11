@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   AppError, BIZ_CODES, couponDiscountOf, messageFor,
@@ -11,9 +11,20 @@ import { api } from '../api';
 import { useUiStore } from '../stores/ui';
 import { useSessionStore } from '../stores/session';
 import { pointsFor, publicPointsOf, timeRange, pts, ptsNum } from '../composables/usePricing';
+import MImage from '../components/MImage.vue';
 import PosterCarousel from '../components/PosterCarousel.vue';
+import MCount from '../components/MCount.vue';
+import { gsap, motionOn, observeReveal, revealPoster, useMagnetic } from '../motion';
+import { SplitText } from '../motion/gsap';
 import ImageLightbox from '../components/ImageLightbox.vue';
 import ModelInfoDialog from '../components/ModelInfoDialog.vue';
+import RegistrationSuccess from '../components/RegistrationSuccess.vue';
+import MMagnetic from '../components/motion/MMagnetic.vue';
+import { motion } from 'motion-v';
+import { useParallax } from '../motion/mv';
+import { rememberPoster } from '../motion/shared';
+
+const MDiv = motion.div;
 
 const route = useRoute();
 const router = useRouter();
@@ -49,7 +60,17 @@ const failGuide = ref<FailGuide | null>(null);
  * 登记成功 ≠ 报名确认：名额先保留，联系客服付款、运营确认收款后才生效。
  * 弹窗里直接给客服二维码（后台「海报二维码」配置），避免用户找不到付款入口。
  */
-const pendingGuide = ref<{ seats: number; amountText: string | null } | null>(null);
+/** 与 RegistrationSuccess 的 props 同构；ticketId 用 id 的原始类型，路由自己拼字符串 */
+type SuccessCardData = {
+  mode: 'confirmed' | 'pending';
+  eventTitle: string;
+  sessionLabel: string;
+  seats: number;
+  pointsText: string | null;
+  amountText: string | null;
+  ticketId: number | string | null;
+};
+const successCard = ref<SuccessCardData | null>(null);
 
 function guideForFailure(e: AppError): FailGuide | null {
   const needQr = serviceQrUrl.value
@@ -392,9 +413,24 @@ const selectedNames = computed(() => {
   return list.find((s) => s.sessionId === selectedId.value) ?? null;
 });
 
+onMounted(() => {
+  nextTick(() => placeSessInd(false));
+  window.addEventListener('scroll', onWindowScroll, { passive: true });
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('scroll', onWindowScroll);
+  if (scrollRaf) cancelAnimationFrame(scrollRaf);
+});
+
 onMounted(async () => {
+  // 纸层立刻铺上：数据/图片晚到时动画仍然连贯，不会「先静态、后突兀」
+  void revealPoster(posterBox.value);
+
   try {
     event.value = await api.events.detail(id);
+    // 数据一到位就起显影，别只靠 watch（SPA 复用组件时 watch 可能不触发）
+    void startIntro();
     availability.value = await api.events.availability(id);
     // 默认选中第一个「真的能报」的常规时段；常规都不行时退回代拍（它常常还能约）
     const normal = (event.value.sessions ?? []).filter((s) => s.kind !== 'PROXY');
@@ -454,6 +490,176 @@ const selectedDiscount = computed(() =>
 );
 /** 券后消耗；券数少于名额数时，剩余名额不享减免 */
 const payable = computed(() => Math.max(0, price.value * seats.value - selectedDiscount.value));
+
+/** 提交成功到跳票根之间的「出票中」状态 */
+const posterBox = ref<HTMLElement | null>(null);
+/** 海报在滚动中比正文慢一点，制造纵深（Motion useScroll） */
+const posterDrift = useParallax(posterBox, { distance: 64 });
+const detailRoot = ref<HTMLElement | null>(null);
+const titleRef = ref<HTMLElement | null>(null);
+const ctaRef = ref<HTMLElement | null>(null);
+const dialogRef = ref<HTMLElement | null>(null);
+const barRef = ref<HTMLElement | null>(null);
+const sessListRef = ref<HTMLElement | null>(null);
+const sessIndRef = ref<HTMLElement | null>(null);
+const sessEls = ref<HTMLElement[]>([]);
+const participantsRef = ref<HTMLElement | null>(null);
+/** 手机端向下滚动时把吸底条收成一行 */
+const barCollapsed = ref(false);
+let lastScrollTop = 0;
+let scrollRaf = 0;
+
+let heroTl: gsap.core.Timeline | undefined;
+let heroSplit: SplitText | undefined;
+let parallaxTween: gsap.core.Tween | undefined;
+
+/** 标题按行从遮罩里升起，副标题与信息卡随后错峰跟上 */
+function animateHero(): void {
+  const title = titleRef.value;
+  const root = detailRoot.value;
+  if (!title || !root || !motionOn()) return;
+  heroTl?.kill();
+  heroSplit?.revert();
+  heroSplit = SplitText.create(title, { type: 'lines', mask: 'lines', linesClass: 'm-line' });
+  const items = Array.from(root.querySelectorAll<HTMLElement>('[data-rise-detail]'));
+  heroTl = gsap.timeline();
+  heroTl
+    .from(heroSplit.lines, { yPercent: 105, opacity: 0, duration: 1.05, stagger: 0.09, ease: 'expo.out' })
+    .from(items, { y: 20, opacity: 0, duration: 0.85, stagger: 0.09, ease: 'expo.out' }, '-=0.72');
+}
+
+/** 海报视差：往下滚时海报缓慢上移，离开首屏时有点纵深 */
+function setupParallax(): void {
+  const box = posterBox.value;
+  if (!box || !motionOn()) return;
+  parallaxTween?.scrollTrigger?.kill();
+  parallaxTween?.kill();
+  parallaxTween = gsap.to(box, {
+    y: -26,
+    ease: 'none',
+    scrollTrigger: { trigger: box, start: 'top top+=64', end: '+=260', scrub: 0.6 },
+  });
+}
+
+/** 时段列表左侧的指示条跟着选中项滑动 */
+function setSessEl(el: unknown, i: number): void {
+  if (el) sessEls.value[i] = el as HTMLElement;
+}
+
+function placeSessInd(animate = true): void {
+  const wrap = sessListRef.value;
+  const ind = sessIndRef.value;
+  const idx = list.value.findIndex((x) => x.id === selectedId.value);
+  const btn = sessEls.value[idx];
+  if (!wrap || !ind || !btn) {
+    if (ind) ind.style.opacity = '0';
+    return;
+  }
+  ind.style.opacity = '1';
+  ind.style.height = btn.offsetHeight + 'px';
+  ind.style.transition = animate && motionOn()
+    ? 'transform .42s cubic-bezier(.22,.61,.36,1), height .3s ease, opacity .2s ease'
+    : 'none';
+  ind.style.transform = 'translateY(' + btn.offsetTop + 'px)';
+}
+
+watch(selectedId, () => nextTick(() => placeSessInd(true)));
+watch(() => list.value.length, () => nextTick(() => placeSessInd(false)));
+
+/** 同场的人：昵称逐个弹出，切换时段时重放 */
+function popParticipants(): void {
+  const wrap = participantsRef.value;
+  if (!wrap || !motionOn()) return;
+  const names = wrap.querySelectorAll<HTMLElement>('[data-pname]');
+  if (!names.length) return;
+  gsap.fromTo(
+    names,
+    { y: 7, opacity: 0, scale: 0.92 },
+    { y: 0, opacity: 1, scale: 1, duration: 0.36, stagger: 0.028, ease: 'power2.out', overwrite: true, clearProps: 'transform,opacity' },
+  );
+}
+watch(
+  () => selectedNames.value?.nicknames?.join('|'),
+  () => nextTick(() => popParticipants()),
+);
+
+function onWindowScroll(): void {
+  if (scrollRaf) return;
+  scrollRaf = requestAnimationFrame(() => {
+    scrollRaf = 0;
+    const y = window.scrollY;
+    const dy = y - lastScrollTop;
+    if (Math.abs(dy) < 8) return;
+    barCollapsed.value = dy > 0 && y > 300;
+    lastScrollTop = y;
+  });
+}
+
+/** 成功弹层：主按钮按状态分流，收起后不再自动跳转 */
+async function onSuccessPrimary(): Promise<void> {
+  const card = successCard.value;
+  successCard.value = null;
+  if (!card) return;
+  if (card.mode === 'confirmed' && card.ticketId) {
+    // 共享元素：把海报交给票根页，让它从当前位置飞过去
+    const cover = posterBox.value?.querySelector('img');
+    rememberPoster(cover?.getAttribute('src') ?? undefined, posterBox.value?.getBoundingClientRect() ?? null);
+    await router.push({ path: `/tickets/${card.ticketId}`, query: { fresh: '1' } });
+    return;
+  }
+  await router.push('/my');
+}
+
+/** 提交失败时确认弹窗横向抖一下：比单纯 toast 更直观 */
+function shakeDialog(): void {
+  const node = dialogRef.value;
+  if (!node || !motionOn()) return;
+  gsap.fromTo(node, { x: 0 }, {
+    x: 7,
+    duration: 0.07,
+    repeat: 5,
+    yoyo: true,
+    ease: 'power1.inOut',
+    onComplete: () => {
+      gsap.set(node, { x: 0 });
+    },
+  });
+}
+
+useMagnetic(ctaRef, { strength: 0.16, radius: 70 });
+
+/** 底部结算栏滑入（与海报、标题错开，不至于三件事同时抢注意力） */
+function revealBar(): void {
+  const bar = barRef.value;
+  if (!bar || !motionOn()) return;
+  gsap.fromTo(bar, { y: 26, opacity: 0 }, { y: 0, opacity: 1, duration: 0.62, ease: 'expo.out', delay: 0.42 });
+}
+
+// 数据到位后再接共享封面（此时海报已有尺寸），并给下半屏挂滚动进场
+//
+// 注意：这里必须 immediate，否则「从列表进详情」时组件复用/数据先到，
+// watch 不触发，显影和底部结算栏的入场就整段丢掉（曾经就是这样静默失效的）。
+let introFor: string | null = null;
+
+async function startIntro(): Promise<void> {
+  const key = event.value?.id ?? null;
+  if (!key || introFor === key) return;
+  introFor = key;
+  await nextTick();
+  if (!posterBox.value) return;
+  void revealPoster(posterBox.value);
+  revealBar();
+  observeReveal(detailRoot.value);
+  animateHero();
+  setupParallax();
+}
+watch(
+  () => event.value?.id,
+  () => {
+    void startIntro();
+  },
+  { immediate: true },
+);
 
 function couponText(c: CouponDto): string {
   if (c.type === 'AMOUNT') return `减免 ${pts(Number(c.amountCent ?? 0))}`;
@@ -515,11 +721,12 @@ async function doSubmit(): Promise<void> {
     ui.notify(selectedBlockText.value || '该时段当前不可报名', 'fail');
     return;
   }
+  const chosen = selected.value;
   busy.value = true;
   try {
     const batch = await api.registrations.create({
       eventId: id,
-      sessionId: selected.value.id,
+      sessionId: chosen.id,
       seats: seats.value,
       ignoreConflict: forceSubmit.value,
       couponIds: couponSel.value,
@@ -532,20 +739,19 @@ async function doSubmit(): Promise<void> {
      * 用户会以为登记完就能到场。这里用弹窗明确告知「联系客服付款后才算确认」，
      * 并把客服二维码直接放进弹窗，用户看完再决定去「我的登记」还是留下扫码。
      */
-    if (!session.isMember) {
-      pendingGuide.value = {
-        seats: batch.seats,
-        amountText: charged > 0 ? pts(charged) : null,
-      };
-      return;
-    }
-    ui.notify(
-      `登记成功，共 ${batch.seats} 个名额${charged > 0 ? `，消耗 ${pts(charged)}` : ''}`,
-      'success',
-    );
-    // 直接去「我的报名」看结果（那里可以打开票根）。这里不再刷新本页的 detail/availability：
-    // 组件马上就要卸载，两个请求白跑一趟；用户若返回本页，onMounted 会重新拉最新余量。
-    await router.push('/my');
+    const ticket = batch.registrations[0];
+    busy.value = false;
+    successCard.value = {
+      mode: session.isMember ? 'confirmed' : 'pending',
+      eventTitle: event.value?.title ?? '',
+      sessionLabel: chosen.kind === 'PROXY'
+        ? '代拍服务 · 无需本人到场'
+        : [chosen.label, timeRange(chosen.startAt, chosen.endAt)].filter(Boolean).join(' · '),
+      seats: batch.seats,
+      pointsText: charged > 0 ? `${pts(charged)}` : null,
+      amountText: !session.isMember && charged > 0 ? pts(charged) : null,
+      ticketId: ticket?.id ?? null,
+    };
   } catch (e) {
     // 时段冲突：留在弹窗里展示冲突详情，按钮变成「仍要报名」
     if (e instanceof AppError && e.code === BIZ_CODES.SCHEDULE_CONFLICT) {
@@ -561,6 +767,7 @@ async function doSubmit(): Promise<void> {
      * 给不出建议的仍交给 http.onError 的统一 toast。
      */
     if (e instanceof AppError) {
+      shakeDialog();
       const guide = guideForFailure(e);
       if (guide) {
         confirmOpen.value = false;
@@ -574,33 +781,38 @@ async function doSubmit(): Promise<void> {
 </script>
 
 <template>
-  <section class="mx-auto max-w-3xl pb-32 md:pb-6">
+  <section ref="detailRoot" class="mx-auto max-w-3xl pb-32 md:pb-6">
     <RouterLink to="/" class="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-900">← 返回场次</RouterLink>
 
     <p v-if="error" class="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-600">{{ error }}</p>
 
-    <template v-if="event">
-      <!-- 海报轮播（点击放大） -->
-      <div class="mt-3">
-        <PosterCarousel v-if="posters.length" :images="posters" :alt="event.title" @zoom="(i) => openLightbox(posters, i)" />
-        <div v-else class="flex aspect-[16/9] items-center justify-center rounded-2xl border border-slate-200 bg-gradient-to-br from-slate-100 via-white to-brand-50">
-          <span class="text-lg font-semibold text-slate-700">{{ event.title }}</span>
-        </div>
+    <!-- 海报位的「纸」：数据回来前就占位，接上显影时不会闪白 -->
+    <div v-if="!event && !error" class="poster-skeleton" aria-hidden="true" />
+
+<template v-if="event">
+      <!-- 海报轮播（点击放大）：列表卡片的封面会飞到这个位置 -->
+      <div ref="posterBox" class="relative mt-3 overflow-hidden rounded-2xl">
+        <MDiv class="h-full w-full" :style="{ y: posterDrift.y }">
+          <PosterCarousel v-if="posters.length" :images="posters" :alt="event.title" @zoom="(i) => openLightbox(posters, i)" />
+          <div v-else class="flex aspect-[16/9] items-center justify-center rounded-2xl border border-slate-200 bg-gradient-to-br from-slate-100 via-white to-brand-50">
+            <span class="text-lg font-semibold text-slate-700">{{ event.title }}</span>
+          </div>
+        </MDiv>
       </div>
 
       <!-- 主信息 -->
       <div class="mt-4">
         <div class="flex flex-wrap items-center gap-2">
-          <h1 class="text-2xl font-semibold tracking-tight text-slate-900">{{ event.title }}</h1>
+          <h1 ref="titleRef" class="text-2xl font-semibold tracking-tight text-slate-900">{{ event.title }}</h1>
           <span class="chip" :class="event.visibility === 'SVIP' ? 'badge-svip' : event.visibility === 'VIP' ? 'badge-vip' : 'badge-public'">
             {{ event.visibility === 'PUBLIC' ? '公开' : `${event.visibility} 专属` }}
           </span>
           <span v-if="event.allowProxyShoot" class="chip bg-slate-100 text-slate-600">可代拍</span>
         </div>
-        <p v-if="event.subtitle" class="mt-1.5 text-sm text-slate-600">{{ event.subtitle }}</p>
+        <p v-if="event.subtitle" data-rise-detail class="mt-1.5 text-sm text-slate-600">{{ event.subtitle }}</p>
 
         <!-- 关键信息网格 -->
-        <div class="mt-4 grid grid-cols-2 gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-card sm:grid-cols-4">
+        <div data-rise-detail class="mt-4 grid grid-cols-2 gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-card sm:grid-cols-4">
           <div>
             <p class="text-xs text-slate-500">日期</p>
             <p class="mt-0.5 text-sm font-medium text-slate-900">
@@ -642,12 +854,12 @@ async function doSubmit(): Promise<void> {
            移动端原来要滚过整块海报和所有作品图才能看到定价和可选时段，
            而这两块恰好是登记决策的唯一依据，所以放在主信息之后。
            各档价格对游客可见（公开信息）；但等级高亮与结算提示只对登录用户展示。 -->
-      <div v-if="event.prices?.length" class="mt-6">
+      <div v-if="event.prices?.length" data-reveal class="mt-6">
         <div v-if="session.isMember" class="mb-2 flex items-end justify-between">
           <span class="text-xs text-slate-500">你当前为 {{ labelOf(session.level) }} 会员</span>
         </div>
         <div class="grid grid-cols-3 gap-2">
-          <div v-for="p in event.prices" :key="p.level" class="rounded-xl border bg-white p-2 text-center transition sm:p-3"
+          <div v-for="p in event.prices" :key="p.level" class="rounded-xl border bg-white p-2 text-center transition hover:-translate-y-0.5 sm:p-3"
             :class="session.user && p.level === myPriceLevel
               ? 'border-brand bg-brand-50 shadow-sm' : 'border-slate-200 opacity-75'">
             <p class="text-xs" :class="p.level === 'SVIP' ? 'text-gold' : p.level === 'VIP' ? 'text-brand-soft' : 'text-slate-500'">
@@ -665,20 +877,21 @@ async function doSubmit(): Promise<void> {
         </p>
       </div>
 
-      <div class="mt-6">
+      <div data-reveal class="mt-6">
         <div class="mb-2 flex items-end justify-between">
           <h2 class="text-sm font-semibold text-slate-900">选择时段</h2>
           <span class="text-xs text-slate-500">{{ list.length }} 场可选</span>
         </div>
-        <div class="space-y-2">
+        <div ref="sessListRef" class="relative space-y-2">
+          <span ref="sessIndRef" class="sess-ring" aria-hidden="true"></span>
           <!--
             已满/已开始的时段仍可点击：选中后才能看到「同场的人」并知道为什么报不了。
             真正的提交拦截由 canSubmitSelected 负责（服务端同样会拦）。
           -->
-          <button v-for="s in list" :key="s.id"
-            class="flex w-full items-center justify-between rounded-xl border bg-white p-3 text-left transition"
+          <button v-for="(s, si) in list" :key="s.id" :ref="(el) => setSessEl(el, si)"
+            class="flex w-full items-center justify-between rounded-xl border bg-white p-3 pl-4 text-left transition active:scale-[0.99]"
             :class="[
-              selectedId === s.id ? 'border-brand ring-2 ring-brand/15' : 'border-slate-200 hover:border-slate-300',
+              selectedId === s.id ? 'border-brand bg-brand-50' : 'border-slate-200 hover:border-slate-300',
               stateOf(s).ok ? '' : 'opacity-60',
             ]"
             @click="selectedId = s.id">
@@ -695,14 +908,14 @@ async function doSubmit(): Promise<void> {
       </div>
 
       <!-- 代拍：独立于时段，不必本人到场；价格与正常登记一致 -->
-      <div v-if="proxySession" class="mt-6">
+      <div v-if="proxySession" data-reveal class="mt-6">
         <div class="mb-2 flex items-end justify-between">
           <h2 class="text-sm font-semibold text-slate-900">代拍</h2>
           <span class="text-xs text-slate-500">无需本人到场</span>
         </div>
         <button :disabled="!stateOf(proxySession).ok && selectedId !== proxySession.id"
           class="flex w-full items-center justify-between rounded-xl border bg-white p-3 text-left transition disabled:opacity-60"
-          :class="selectedId === proxySession.id ? 'border-brand ring-2 ring-brand/15' : 'border-slate-200 hover:border-slate-300'"
+          :class="selectedId === proxySession.id ? 'border-brand' : 'border-slate-200 hover:border-slate-300'"
           @click="selectedId = proxySession.id">
           <div class="min-w-0">
             <p class="text-sm font-medium text-slate-900">代拍服务</p>
@@ -717,19 +930,19 @@ async function doSubmit(): Promise<void> {
       </div>
 
       <!-- SVIP 专属：同场都有谁（只显示昵称，不显示微信号） -->
-      <div v-if="participants?.available && selectedNames" class="mt-6">
+      <div v-if="participants?.available && selectedNames" data-reveal class="mt-6">
         <div class="mb-2 flex items-end justify-between">
           <h2 class="text-sm font-semibold text-slate-900">同场的人</h2>
           <span class="chip bg-gold-soft text-gold">SVIP 专属</span>
         </div>
-        <div class="rounded-xl border border-slate-200 bg-white p-4">
+        <div ref="participantsRef" class="rounded-xl border border-slate-200 bg-white p-4">
           <p class="text-xs text-slate-500">
             {{ selectedNames.label }} ·
             <b class="text-slate-700">{{ selectedNames.count }}</b> 人已登记
             <span class="text-slate-400">（仅显示昵称）</span>
           </p>
           <div v-if="selectedNames.count" class="mt-2.5 flex flex-wrap gap-1.5">
-            <span v-for="(n, i) in selectedNames.nicknames" :key="i"
+            <span v-for="(n, i) in selectedNames.nicknames" :key="i" data-pname
               class="rounded-full bg-slate-100 px-2.5 py-1 text-xs text-slate-700">{{ n }}</span>
             <span v-if="selectedNames.moreCount"
               class="rounded-full bg-slate-50 px-2.5 py-1 text-xs text-slate-500">
@@ -741,7 +954,7 @@ async function doSubmit(): Promise<void> {
       </div>
 
       <!-- 三块图区：模特 / 服装 / 场地 -->
-      <div v-if="showcase.length" class="mt-6 space-y-5">
+      <div v-if="showcase.length" data-reveal class="mt-6 space-y-5">
         <div v-for="g in showcase" :key="g.key">
           <div class="mb-2 flex items-end justify-between">
             <h2 class="text-sm font-semibold text-slate-900">{{ g.title }}</h2>
@@ -751,15 +964,14 @@ async function doSubmit(): Promise<void> {
             <button v-for="(img, i) in g.images" :key="g.key + img + i"
               class="aspect-square overflow-hidden rounded-xl border border-slate-200 bg-slate-50"
               @click="openLightbox(g.images, i)">
-              <img :src="img" :alt="g.title" class="img-zoom h-full w-full object-cover" loading="lazy"
-                @error="($event.target as HTMLImageElement).style.opacity = '0.15'" />
+              <MImage :src="img" :alt="g.title" img-class="img-zoom" />
             </button>
           </div>
         </div>
       </div>
 
       <!-- 模特：双人场每位各一张卡，可分别查看资料 -->
-      <div v-if="eventModels.length" class="mt-6">
+      <div v-if="eventModels.length" data-reveal class="mt-6">
         <div class="mb-2 flex items-center justify-between gap-2">
           <h2 class="text-sm font-semibold text-slate-900">
             模特
@@ -768,11 +980,11 @@ async function doSubmit(): Promise<void> {
         </div>
         <div class="space-y-3">
           <div v-for="(m, i) in eventModels" :key="m.id"
-            class="rounded-2xl border border-slate-200 bg-white p-3 shadow-card">
+            class="group rounded-2xl border border-slate-200 bg-white p-3 shadow-card transition duration-300 hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-float">
             <div class="flex items-center gap-3">
               <button v-if="modelPhotoOf(m, i)" class="h-16 w-16 shrink-0 overflow-hidden rounded-xl"
                 @click="openLightbox(galleryOf(m, i), 0)">
-                <img :src="modelPhotoOf(m, i)!" :alt="m.stageName" class="img-zoom h-full w-full object-cover" />
+                <MImage :src="modelPhotoOf(m, i)!" :alt="m.stageName" img-class="img-zoom" />
               </button>
               <div v-else class="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-lg font-semibold text-slate-500">
                 {{ m.stageName.slice(0, 1) }}
@@ -805,7 +1017,7 @@ async function doSubmit(): Promise<void> {
                 <button v-for="(u, wi) in wardrobeOf(m, i)" :key="u"
                   class="h-14 w-14 overflow-hidden rounded-lg border border-slate-200"
                   @click="openLightbox(wardrobeOf(m, i), wi)">
-                  <img :src="u" alt="" class="img-zoom h-full w-full object-cover" />
+                  <MImage :src="u" alt="" img-class="img-zoom" :shimmer="false" failed-text="" />
                 </button>
               </div>
             </div>
@@ -814,7 +1026,7 @@ async function doSubmit(): Promise<void> {
       </div>
 
       <!-- 须知：仅登录用户可见（游客不展示登记规则与结算说明） -->
-      <div v-if="session.user" class="mt-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-card">
+      <div v-if="session.user" data-reveal class="mt-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-card">
         <h2 class="mb-2 text-sm font-semibold text-slate-900">登记须知</h2>
         <p v-if="event.notice" class="whitespace-pre-line text-xs leading-relaxed text-slate-600">{{ event.notice }}</p>
         <p v-else class="whitespace-pre-line text-xs leading-relaxed text-slate-600">
@@ -829,7 +1041,7 @@ async function doSubmit(): Promise<void> {
       </div>
 
       <!-- 联系客服：后台配置了客服二维码才展示；移动端长按识别、桌面端微信扫码 -->
-      <div v-if="serviceQrUrl" id="service-qr" class="mt-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-card">
+      <div v-if="serviceQrUrl" id="service-qr" data-reveal class="mt-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-card">
         <div class="flex items-end justify-between gap-2">
           <h2 class="text-sm font-semibold text-slate-900">联系客服</h2>
           <span class="text-xs text-slate-500">长按识别二维码</span>
@@ -846,22 +1058,25 @@ async function doSubmit(): Promise<void> {
       </div>
 
       <!-- 吸底登记条（移动端避开底部导航）：仅登录用户展示；游客整条不显示（2026-11-17 用户要求） -->
-      <div v-if="session.user" class="safe-bottom fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 border-t border-slate-200 bg-white/95 px-4 py-3 shadow-[0_-6px_20px_-12px_rgba(15,23,42,0.25)] backdrop-blur
-        md:static md:mt-6 md:border-0 md:bg-transparent md:p-0 md:shadow-none">
+      <div v-if="session.user" ref="barRef" class="settle-bar safe-bottom fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 border-t border-slate-200 bg-white/95 px-4 py-3 shadow-[0_-6px_20px_-12px_rgba(15,23,42,0.25)] backdrop-blur
+        md:static md:mt-6 md:border-0 md:bg-transparent md:p-0 md:shadow-none"
+        :class="barCollapsed ? 'is-collapsed' : ''">
         <div class="mx-auto flex max-w-3xl items-center gap-3">
           <div class="min-w-0">
-            <p class="text-lg font-semibold text-brand-soft">
+            <p class="settle-price text-lg font-semibold text-brand-soft transition-[font-size] duration-300">
               {{ ptsNum(price) }}<span class="ml-1 text-xs font-normal text-slate-500">/{{ event.prices?.[0]?.unitLabel ?? '场' }}</span>
             </p>
-            <p class="clamp-1 text-xs text-slate-500">
+            <p class="settle-hint clamp-1 text-xs text-slate-500">
               {{ session.isMember ? '登记后按会员等级结算' : '登记后联系客服付款确认' }}
               <!-- 展示「当前选中时段」不可报的原因，而不是整场的原因 -->
               <span v-if="selectedBlockText" class="text-amber-600"> · {{ selectedBlockText }}</span>
             </p>
           </div>
-          <button class="btn-primary ml-auto min-w-[8rem]" :disabled="!canSubmitSelected" @click="openConfirm">
-            立即登记
-          </button>
+          <MMagnetic class="ml-auto" :strength="0.16" :max="8">
+            <button class="btn-primary min-w-[8rem]" :disabled="!canSubmitSelected" @click="openConfirm">
+              立即登记
+            </button>
+          </MMagnetic>
         </div>
       </div>
     </template>
@@ -869,7 +1084,7 @@ async function doSubmit(): Promise<void> {
     <!-- 二次确认 -->
     <div v-if="confirmOpen && event" class="fixed inset-0 z-[150] flex items-end justify-center bg-slate-900/50 sm:items-center sm:p-4"
       @click.self="confirmOpen = false">
-      <div class="fade-up w-full max-w-md rounded-t-2xl bg-white p-5 shadow-float ring-1 ring-slate-200 sm:rounded-2xl">
+      <div ref="dialogRef" class="fade-up w-full max-w-md rounded-t-2xl bg-white p-5 shadow-float ring-1 ring-slate-200 sm:rounded-2xl">
         <h3 class="text-lg font-semibold text-slate-900">确认登记</h3>
         <div class="mt-4 space-y-2.5 text-sm">
           <div class="flex justify-between gap-4"><span class="text-slate-500">场次</span><span class="text-right text-slate-900">{{ event.title }}</span></div>
@@ -884,7 +1099,7 @@ async function doSubmit(): Promise<void> {
             <span class="shrink-0 text-slate-500">登记人数</span>
             <div class="flex flex-wrap justify-end gap-1">
               <button v-for="n in maxSeats" :key="n" type="button"
-                class="h-10 w-10 rounded-xl border text-sm transition"
+                class="h-10 w-10 rounded-xl border text-sm transition active:scale-[0.95]"
                 :class="seats === n ? 'border-brand bg-brand text-white' : 'border-slate-200 bg-white text-slate-600 hover:border-brand/40'"
                 :aria-pressed="seats === n" @click="seats = n">{{ n }}</button>
             </div>
@@ -928,7 +1143,7 @@ async function doSubmit(): Promise<void> {
           <div v-if="selectedDiscount > 0" class="flex justify-between gap-4"><span class="text-slate-500">优惠券减免</span><span class="text-emerald-600">-{{ ptsNum(selectedDiscount) }}</span></div>
           <div class="flex justify-between gap-4">
             <span class="text-slate-500">{{ session.isMember ? '本次消耗' : '应付金额' }}</span>
-            <span class="font-semibold text-brand-soft">{{ ptsNum(payable) }}<span v-if="selectedDiscount === 0" class="ml-1 text-xs font-normal text-slate-500">（{{ ptsNum(price) }} × {{ seats }} 人）</span></span>
+            <span class="font-semibold text-brand-soft"><MCount :value="payable" :format="ptsNum" /><span v-if="selectedDiscount === 0" class="ml-1 text-xs font-normal text-slate-500">（{{ ptsNum(price) }} × {{ seats }} 人）</span></span>
           </div>
           <div class="flex justify-between gap-4"><span class="text-slate-500">结算方式</span><span class="text-right text-slate-900">{{ session.isMember ? '按会员等级自动结算积分，无需在线支付' : '联系客服线下付款，确认收款后登记生效' }}</span></div>
           <div class="flex justify-between gap-4"><span class="text-slate-500">取消规则</span><span class="text-right text-slate-900">{{ session.isMember ? `开始前 ${event.refundPolicy.freeCancelBeforeHours} 小时可取消，积分全额退回` : '付款前可随时取消；付款后按场次取消规则处理' }}</span></div>
@@ -950,7 +1165,7 @@ async function doSubmit(): Promise<void> {
         </p>
         <div class="mt-5 flex gap-2">
           <button class="btn-ghost flex-1" @click="confirmOpen = false">再想想</button>
-          <button class="btn-primary flex-1" :disabled="busy" @click="doSubmit">
+          <button ref="ctaRef" class="btn-primary flex-1" :disabled="busy" @click="doSubmit">
             {{ busy ? '提交中…' : conflicts.length ? '仍要登记' : '确认登记' }}
           </button>
         </div>
@@ -977,31 +1192,8 @@ async function doSubmit(): Promise<void> {
       </div>
     </div>
 
-    <!-- 非会员登记成功：待支付引导（名额已保留，付款确认后才生效） -->
-    <div v-if="pendingGuide" class="fixed inset-0 z-[160] flex items-center justify-center bg-slate-900/50 p-5"
-      @click.self="pendingGuide = null">
-      <div class="w-full max-w-sm rounded-2xl bg-white p-5 shadow-float ring-1 ring-slate-200">
-        <div class="flex items-start gap-3">
-          <span class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-amber-50 text-base text-amber-500">¥</span>
-          <div class="min-w-0">
-            <h3 class="text-base font-semibold text-slate-900">登记成功，待支付</h3>
-            <p class="mt-1.5 text-xs leading-relaxed text-slate-600">
-              已为你保留 {{ pendingGuide.seats }} 个名额{{ pendingGuide.amountText ? `（应付 ${pendingGuide.amountText}）` : '' }}。
-              请联系客服完成付款，运营确认收款后登记才正式生效；付款前可随时在「我的登记」中取消。
-            </p>
-          </div>
-        </div>
-        <div v-if="serviceQrUrl" class="mt-4 flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3">
-          <img :src="serviceQrUrl" alt="客服二维码" class="h-20 w-20 shrink-0 rounded-lg border border-slate-200 bg-white object-contain" />
-          <p class="text-xs leading-relaxed text-slate-500">扫码添加客服微信付款。<br />手机端长按识别二维码，电脑端请用微信扫码。</p>
-        </div>
-        <p v-else class="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500">请在群内联系客服完成付款。</p>
-        <div class="mt-5 flex gap-2">
-          <button class="btn-ghost flex-1 py-2 text-sm" @click="pendingGuide = null">留在本页</button>
-          <button class="btn-primary flex-1 py-2 text-sm" @click="pendingGuide = null; void router.push('/my')">去看我的登记</button>
-        </div>
-      </div>
-    </div>
+    <RegistrationSuccess :card="successCard" :qr-url="serviceQrUrl"
+      @close="successCard = null" @primary="onSuccessPrimary" />
 
     <ModelInfoDialog v-model:open="modelDialogOpen" :model="dialogModel" :can-view-body="session.isMember" @zoom="(imgs, i) => openLightbox(imgs, i)" />
     <ImageLightbox :key="lightboxKey" v-model:open="lightboxOpen" :images="lightboxImages" :start="lightboxIndex" />

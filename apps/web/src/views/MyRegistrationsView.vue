@@ -5,6 +5,8 @@
  * 报名记录只增不减，原来一次拉 50 条、没有分页——老用户翻不到更早的报名，
  * 而且首屏白等一坨数据。改成 van-list 触底加载：首屏 10 条，滚到底再要下一页。
  */
+import MTilt from '../components/motion/MTilt.vue';
+import MImage from '../components/MImage.vue';
 import { onMounted, ref } from 'vue';
 import { showConfirmDialog } from 'vant';
 import type { RegistrationDto, SessionSwitchOptionDto, SessionSwitchOptionsDto } from '@photo/shared';
@@ -248,7 +250,8 @@ function optionHint(o: SessionSwitchOptionDto): string {
       :immediate-check="false"
       @load="loadMore"
     >
-      <div v-for="r in list" :key="r.id" class="mb-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-card">
+      <MTilt v-for="r in list" :key="r.id" :max="3" :scale="1.005" class="mb-3">
+      <div class="rounded-2xl border border-slate-200 bg-white p-4 shadow-card">
         <div class="flex items-start justify-between gap-3">
           <div class="min-w-0">
             <p class="clamp-1 text-[15px] font-semibold text-slate-900">{{ r.eventTitle ?? r.event?.title ?? `场次 #${r.eventId}` }}</p>
@@ -285,6 +288,7 @@ function optionHint(o: SessionSwitchOptionDto): string {
           <RouterLink :to="`/events/${r.eventId}`" class="btn-ghost flex-1 basis-[45%] py-2 text-center text-xs">查看场次</RouterLink>
         </div>
       </div>
+      </MTilt>
     </van-list>
 
     <!-- 联系客服付款：二维码来自后台配置；没配置时给文字指引 -->
@@ -293,7 +297,8 @@ function optionHint(o: SessionSwitchOptionDto): string {
       <div class="w-full max-w-sm rounded-2xl bg-white p-5 shadow-float ring-1 ring-slate-200">
         <h3 class="text-base font-semibold text-slate-900">联系客服付款</h3>
         <div v-if="serviceQrUrl" class="mt-4 flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3">
-          <img :src="serviceQrUrl" alt="客服二维码" class="h-24 w-24 shrink-0 rounded-lg border border-slate-200 bg-white object-contain" />
+          <MImage :src="serviceQrUrl" alt="客服二维码" fit="contain" :shimmer="false" failed-text=""
+            class="h-24 w-24 shrink-0 rounded-lg border border-slate-200 bg-white" />
           <p class="text-xs leading-relaxed text-slate-500">扫码添加客服微信，告知场次与登记人数完成付款。<br />手机端长按识别二维码，电脑端请用微信扫码。</p>
         </div>
         <p v-else class="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-500">请在群内联系客服，告知场次与登记人数完成付款。</p>
