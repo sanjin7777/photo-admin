@@ -483,7 +483,7 @@ function labelOf(type: CompCardBlockType): string {
           v-for="o in (['portrait', 'landscape'] as const)"
           :key="o"
           class="rounded-md px-2.5 py-1 text-xs"
-          :class="orientation === o ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'"
+          :class="orientation === o ? 'bg-[var(--surface)] text-slate-900 shadow-sm' : 'text-slate-500'"
           @click="orientation = o"
         >
           {{ o === 'portrait' ? '竖版 1080×1620' : '横版 1920×1080' }}
@@ -494,7 +494,7 @@ function labelOf(type: CompCardBlockType): string {
         <button
           v-for="p in COMP_CARD_LAYOUT_PRESETS"
           :key="p"
-          class="rounded-md border border-slate-200 px-2 py-1 text-xs text-slate-600 hover:border-blue-400 hover:text-blue-600"
+          class="rounded-md border border-slate-200 px-2 py-1 text-xs text-slate-600 hover:border-[var(--info-line)] hover:text-[var(--info)]"
           :title="COMP_CARD_LAYOUT_PRESET_META[p].hint"
           @click="applyPreset(p)"
         >
@@ -556,7 +556,7 @@ function labelOf(type: CompCardBlockType): string {
             >
               <div
                 v-if="!b.locked && selectedIds.includes(b.id)"
-                class="absolute -bottom-1.5 -right-1.5 h-3 w-3 cursor-nwse-resize rounded-full border border-white bg-blue-500"
+                class="absolute -bottom-1.5 -right-1.5 h-3 w-3 cursor-nwse-resize rounded-full border border-white bg-[var(--info)]"
                 @pointerdown.stop="beginDrag($event, b, 'resize')"
               />
             </div>
@@ -652,7 +652,7 @@ function labelOf(type: CompCardBlockType): string {
               v-for="b in [...layout.blocks].reverse()"
               :key="b.id"
               class="flex items-center gap-1.5 rounded px-1.5 py-1 text-xs"
-              :class="selectedIds.includes(b.id) ? 'bg-blue-50 text-blue-700' : 'text-slate-600'"
+              :class="selectedIds.includes(b.id) ? 'bg-[var(--info-soft)] text-[var(--info)]' : 'text-slate-600'"
               @click="toggleSelect(b.id)"
             >
               <span class="flex-1 truncate">{{ labelOf(b.type) }}</span>

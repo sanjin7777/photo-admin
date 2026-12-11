@@ -142,14 +142,14 @@ onMounted(load);
   <div>
     <div class="mb-4 flex flex-wrap items-start justify-between gap-3">
       <div>
-        <h1 class="text-lg font-semibold text-slate-900">商单模板</h1>
+        <h1 class="page-title">商单模板</h1>
         <p class="mt-1 text-xs text-slate-500">保存常用合作信息，一键起单。模板只存投放方式，不存达人、品牌与状态。</p>
       </div>
       <el-button type="primary" @click="openCreate">+ 新建模板</el-button>
     </div>
 
     <div v-loading="loading" class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-      <div v-for="t in list" :key="t.id" class="flex flex-col rounded-xl border border-slate-200 bg-white p-3">
+      <div v-for="t in list" :key="t.id" class="flex flex-col rounded-xl border border-slate-200 bg-[var(--surface)] p-3">
         <div class="flex items-start justify-between gap-2">
           <p class="min-w-0 flex-1 truncate text-sm font-medium text-slate-900">{{ t.name }}</p>
           <span class="shrink-0 rounded px-1.5 py-0.5 text-xs" :class="kolBadge(KOL_ORDER_TYPE, t.type).cls">{{ kolBadge(KOL_ORDER_TYPE, t.type).label }}</span>

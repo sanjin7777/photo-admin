@@ -9,16 +9,21 @@ import * as echarts from 'echarts/core';
 import type { EChartsCoreOption } from 'echarts/core';
 
 /** 统一的暗房配色：轴文字 / 网格线 / 等宽数字字体 */
-export const AXIS = '#8b93a7';
-export const GRID_LINE = '#1e2a45';
+export const AXIS = '#8A857C';
+/** 图表用中性色：纸质日间与夜间共用一套，避免暗色下图元看不见 */
+export const CHART_AXIS = '#8A857C';
+export const CHART_LINE = 'rgba(138, 133, 124, 0.28)';
+export const CHART_INK = '#6B6259';
+export const CHART_SURFACE = 'rgba(138, 133, 124, 0.12)';
+export const GRID_LINE = CHART_LINE;
 export const MONO = 'ui-monospace, SFMono-Regular, Menlo, monospace';
 export const WEEKDAYS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 
 const tooltipBase = {
-  backgroundColor: 'rgba(10,15,30,0.95)',
-  borderColor: '#2a3550',
-  textStyle: { color: '#e8e6df', fontSize: 11 },
-  extraCssText: 'box-shadow: 0 6px 24px rgba(0,0,0,0.5); border-radius: 8px;',
+  backgroundColor: 'rgba(250,249,247,0.98)',
+  borderColor: CHART_LINE,
+  textStyle: { color: CHART_INK, fontSize: 11 },
+  extraCssText: 'box-shadow: 0 12px 32px -16px rgba(26,24,21,0.35); border-radius: 8px;',
 };
 
 /** 台账单位（分）→ 积分数字，保留最多两位小数；KPI 卡片与图表 tooltip 共用同一口径 */
@@ -70,7 +75,7 @@ export function createTrendOption(trend: TrendBucket[]): EChartsCoreOption {
     backgroundColor: 'transparent',
     tooltip: {
       trigger: 'axis',
-      axisPointer: { type: 'cross', label: { backgroundColor: '#1e2a45', color: '#aab3c5' }, crossStyle: { color: '#2a3550' } },
+      axisPointer: { type: 'cross', label: { backgroundColor: CHART_LINE, color: CHART_AXIS }, crossStyle: { color: CHART_LINE } },
       ...tooltipBase,
       formatter: (params: unknown) => {
         const arr = params as Array<{ axisValue: string; seriesName: string; value: number; color: string }>;
@@ -91,34 +96,34 @@ export function createTrendOption(trend: TrendBucket[]): EChartsCoreOption {
     },
     yAxis: [
       { type: 'value', splitLine: { lineStyle: { color: GRID_LINE, type: 'dashed' } }, axisLabel: { color: AXIS, fontSize: 10, fontFamily: MONO } },
-      { type: 'value', splitLine: { show: false }, axisLabel: { color: '#b98a2f', fontSize: 10, fontFamily: MONO, formatter: (v: number) => shortMoney(v) } },
+      { type: 'value', splitLine: { show: false }, axisLabel: { color: '#A16207', fontSize: 10, fontFamily: MONO, formatter: (v: number) => shortMoney(v) } },
     ],
     dataZoom: [
       { type: 'inside' },
       {
-        type: 'slider', height: 16, bottom: 8, borderColor: '#2a3550', backgroundColor: '#0d1428',
-        fillerColor: 'rgba(34,211,238,0.12)', handleStyle: { color: '#22d3ee', borderColor: '#22d3ee' },
-        moveHandleStyle: { color: '#2a3550' }, textStyle: { color: AXIS, fontSize: 9 },
-        dataBackground: { lineStyle: { color: '#2a3550' }, areaStyle: { color: '#16203a' } },
-        selectedDataBackground: { lineStyle: { color: '#22d3ee' }, areaStyle: { color: 'rgba(34,211,238,0.15)' } },
+        type: 'slider', height: 16, bottom: 8, borderColor: CHART_LINE, backgroundColor: CHART_SURFACE,
+        fillerColor: 'rgba(15,118,110,0.12)', handleStyle: { color: '#0F766E', borderColor: '#0F766E' },
+        moveHandleStyle: { color: CHART_LINE }, textStyle: { color: AXIS, fontSize: 9 },
+        dataBackground: { lineStyle: { color: CHART_LINE }, areaStyle: { color: CHART_SURFACE } },
+        selectedDataBackground: { lineStyle: { color: '#0F766E' }, areaStyle: { color: 'rgba(15,118,110,0.15)' } },
       },
     ],
     series: [
       {
         name: '报名名额', type: 'line', smooth: true, symbol: 'circle', symbolSize: 5,
         data: trend.map((b) => b.count),
-        lineStyle: { color: '#22d3ee', width: 2 }, itemStyle: { color: '#22d3ee' },
+        lineStyle: { color: '#0F766E', width: 2 }, itemStyle: { color: '#0F766E' },
         areaStyle: {
           color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-            { offset: 0, color: 'rgba(34,211,238,0.32)' },
-            { offset: 1, color: 'rgba(34,211,238,0.02)' },
+            { offset: 0, color: 'rgba(15,118,110,0.32)' },
+            { offset: 1, color: 'rgba(15,118,110,0.02)' },
           ]),
         },
       },
       {
         name: '实收金额', type: 'line', yAxisIndex: 1, smooth: true, symbol: 'circle', symbolSize: 5,
         data: trend.map((b) => b.revenue),
-        lineStyle: { color: '#f5a524', width: 2 }, itemStyle: { color: '#f5a524' },
+        lineStyle: { color: '#A16207', width: 2 }, itemStyle: { color: '#A16207' },
       },
     ],
   };
@@ -135,17 +140,17 @@ export function createGaugeOption(occupancy: number): EChartsCoreOption {
         show: true, width: 14, roundCap: true,
         itemStyle: {
           color: new echarts.graphic.LinearGradient(0, 0, 1, 0, [
-            { offset: 0, color: '#22d3ee' }, { offset: 0.6, color: '#f5a524' }, { offset: 1, color: '#f43f7a' },
+            { offset: 0, color: '#0F766E' }, { offset: 0.6, color: '#A16207' }, { offset: 1, color: '#E11D48' },
           ]),
         },
       },
-      axisLine: { lineStyle: { width: 14, color: [[1, '#16203a']] } },
+      axisLine: { lineStyle: { width: 14, color: [[1, 'rgba(138,133,124,0.14)']] } },
       axisTick: { show: false }, splitLine: { show: false }, axisLabel: { show: false },
       pointer: { show: false }, anchor: { show: false },
       title: { show: true, offsetCenter: [0, '42%'], color: AXIS, fontSize: 11 },
       detail: {
         valueAnimation: true, offsetCenter: [0, '8%'], formatter: '{value}%',
-        color: '#e8e6df', fontSize: 30, fontWeight: 600, fontFamily: MONO,
+        color: CHART_INK, fontSize: 30, fontWeight: 600, fontFamily: MONO,
       },
       data: [{ value: occupancy, name: '当前上座率' }],
     }],
@@ -160,15 +165,15 @@ export function createDonutOption(segments: DonutSegment[], centerTitle: string)
     tooltip: { trigger: 'item', ...tooltipBase, formatter: '{b}：{c}（{d}%）' },
     title: {
       text: String(total), subtext: centerTitle, left: 'center', top: '32%',
-      textStyle: { color: '#e8e6df', fontSize: 22, fontWeight: 600, fontFamily: MONO },
+      textStyle: { color: CHART_INK, fontSize: 22, fontWeight: 600, fontFamily: MONO },
       subtextStyle: { color: AXIS, fontSize: 10 },
     },
     legend: { bottom: 0, icon: 'circle', itemWidth: 8, itemHeight: 8, textStyle: { color: AXIS, fontSize: 10 } },
     series: [{
       type: 'pie', radius: ['52%', '72%'], center: ['50%', '42%'],
-      itemStyle: { borderColor: '#0f1730', borderWidth: 2 },
+      itemStyle: { borderWidth: 0 },
       label: { show: false },
-      emphasis: { scaleSize: 6, itemStyle: { shadowBlur: 16, shadowColor: 'rgba(34,211,238,0.35)' } },
+      emphasis: { scaleSize: 6, itemStyle: { shadowBlur: 16, shadowColor: 'rgba(15,118,110,0.35)' } },
       data: segments.map((s) => ({ name: s.label, value: s.value, itemStyle: { color: s.color } })),
     }],
   };
@@ -191,23 +196,23 @@ export function createFillOption(fillRows: FillRow[]): EChartsCoreOption {
     yAxis: {
       type: 'category', inverse: true, data: fillRows.map((r) => r.title),
       axisLine: { show: false }, axisTick: { show: false },
-      axisLabel: { color: '#aab3c5', fontSize: 10, width: 108, overflow: 'truncate' },
+      axisLabel: { color: CHART_AXIS, fontSize: 10, width: 108, overflow: 'truncate' },
     },
     series: [{
       type: 'bar', barWidth: 12, data: fillRows.map((r) => r.pct),
-      showBackground: true, backgroundStyle: { color: '#16203a', borderRadius: 6 },
+      showBackground: true, backgroundStyle: { color: CHART_SURFACE, borderRadius: 6 },
       itemStyle: {
         borderRadius: 6,
         color: (p: { dataIndex?: number }) => {
           const pct = fillRows[p.dataIndex ?? 0]?.pct ?? 0;
-          const [c1, c2] = pct >= 100 ? ['#f43f7a', '#fb7185'] : pct >= 70 ? ['#f5a524', '#f7c948'] : ['#0891b2', '#22d3ee'];
+          const [c1, c2] = pct >= 100 ? ['#BE123C', '#F1CFD6'] : pct >= 70 ? ['#A16207', '#DEC79A'] : ['#0F766E', '#A3C8C2'];
           return new echarts.graphic.LinearGradient(0, 0, 1, 0, [{ offset: 0, color: c1 }, { offset: 1, color: c2 }]);
         },
       },
       label: { show: true, position: 'right', color: AXIS, fontSize: 10, fontFamily: MONO, formatter: '{c}%' },
       markLine: {
         silent: true, symbol: 'none',
-        lineStyle: { color: '#f43f7a', type: 'dashed', width: 1, opacity: 0.5 },
+        lineStyle: { color: '#E11D48', type: 'dashed', width: 1, opacity: 0.5 },
         label: { show: false }, data: [{ xAxis: 100 }],
       },
     }],
@@ -238,12 +243,12 @@ export function createHeatmapOption(heatmap: HeatmapData): EChartsCoreOption {
     visualMap: {
       min: 0, max: heatmap.max || 1, show: true, orient: 'horizontal', left: 'center', bottom: 0,
       itemWidth: 10, itemHeight: 70, textStyle: { color: AXIS, fontSize: 9 },
-      inRange: { color: ['#101830', '#155e75', '#22d3ee', '#f5a524', '#f43f7a'] },
+      inRange: { color: ['rgba(138,133,124,0.10)', 'rgba(161,98,7,0.22)', 'rgba(217,139,160,0.45)', 'rgba(217,139,160,0.72)', '#B03A5B'] },
     },
     series: [{
       type: 'heatmap', data: heatmap.data,
-      itemStyle: { borderColor: '#0a0f1e', borderWidth: 1, borderRadius: 2 },
-      emphasis: { itemStyle: { shadowBlur: 8, shadowColor: 'rgba(34,211,238,0.5)' } },
+      itemStyle: { borderWidth: 0, borderRadius: 2 },
+      emphasis: { itemStyle: { shadowBlur: 8, shadowColor: 'rgba(15,118,110,0.5)' } },
     }],
   };
 }
@@ -251,10 +256,10 @@ export function createHeatmapOption(heatmap: HeatmapData): EChartsCoreOption {
 /** 优惠券四态堆叠条（核销率看旁边的数字，这里只看绝对量分布） */
 export function createCouponOption(stats: CouponStats): EChartsCoreOption {
   const parts = [
-    { label: '未使用', value: stats.UNUSED, color: '#22d3ee' },
-    { label: '已使用', value: stats.USED, color: '#34d399' },
-    { label: '已过期', value: stats.EXPIRED, color: '#8b93a7' },
-    { label: '已作废', value: stats.REVOKED, color: '#f43f7a' },
+    { label: '未使用', value: stats.UNUSED, color: 'rgba(138,133,124,0.45)' },
+    { label: '已使用', value: stats.USED, color: '#15803D' },
+    { label: '已过期', value: stats.EXPIRED, color: '#A16207' },
+    { label: '已作废', value: stats.REVOKED, color: '#B4515E' },
   ];
   return {
     backgroundColor: 'transparent',
@@ -266,7 +271,7 @@ export function createCouponOption(stats: CouponStats): EChartsCoreOption {
     series: parts.map((p, i) => ({
       name: p.label, type: 'bar', stack: 'coupon', barWidth: 18, data: [p.value],
       itemStyle: { color: p.color, borderRadius: i === 0 ? [6, 0, 0, 6] : i === parts.length - 1 ? [0, 6, 6, 0] : 0 },
-      label: { show: p.value > 0, position: 'inside', formatter: '{c}', fontSize: 9, color: '#0a0f1e', fontFamily: MONO },
+      label: { show: false },
     })),
   };
 }

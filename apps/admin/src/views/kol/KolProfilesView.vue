@@ -312,7 +312,7 @@ const compPreview = ref('');
 const compBusy = ref(false);
 const compSaving = ref(false);
 /** 取色器预设：深色底 + 几档常用主色，省得每次手动输 #RRGGBB */
-const COMP_COLORS = ['#0b0d12', '#151922', '#1f2937', '#f5f5f4', '#ffffff', '#f43f5e', '#3b82f6', '#d4a017'];
+const COMP_COLORS = ['#0b0d12', '#151922', '#1f2937', '#f5f5f4', '#ffffff', '#BE123C', '#2A2622', '#d4a017'];
 
 /* ---- 自己排版（设计器） ---- */
 const designerOpen = ref(false);
@@ -476,7 +476,7 @@ onMounted(async () => {
 <template>
   <section class="space-y-3">
     <header class="flex flex-wrap items-center gap-2">
-      <h1 class="text-lg font-semibold text-slate-900">达人档案</h1>
+      <h1 class="page-title">达人档案</h1>
       <p class="text-xs text-slate-500">达人不是本站会员；可从模特库一键带入，之后各自独立维护</p>
       <div class="ml-auto flex flex-wrap items-center gap-2">
         <el-input v-model="keyword" placeholder="昵称 / 手机号 / 社交账号" clearable style="width: 220px"
@@ -505,7 +505,7 @@ onMounted(async () => {
             </div>
           </template>
           <template v-else-if="column.key === 'defaultCommissionBps'">
-            <span :class="row.defaultCommissionBps === null ? 'text-amber-600' : 'text-slate-800'">
+            <span :class="row.defaultCommissionBps === null ? 'text-[var(--warn)]' : 'text-slate-800'">
               {{ bpsText(row.defaultCommissionBps as number | null) }}
             </span>
           </template>
@@ -546,7 +546,7 @@ onMounted(async () => {
           </el-select>
         </div>
 
-        <p class="mb-2 border-l-2 border-blue-500 pl-2 text-xs font-medium text-slate-600">基本信息</p>
+        <p class="mb-2 border-l-2 border-[var(--info)] pl-2 text-xs font-medium text-slate-600">基本信息</p>
         <div class="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
           <label class="block">
             <span class="mb-1 block text-xs text-slate-500">昵称 *</span>
@@ -574,7 +574,7 @@ onMounted(async () => {
           <p class="mt-1 text-xs text-slate-400">模卡导出会用到这里的全部照片：1 张出大图版，3 张以上能用多图版拼版。</p>
         </div>
 
-        <p class="mt-4 mb-2 border-l-2 border-blue-500 pl-2 text-xs font-medium text-slate-600">社交账号</p>
+        <p class="mt-4 mb-2 border-l-2 border-[var(--info)] pl-2 text-xs font-medium text-slate-600">社交账号</p>
         <div v-for="(s, i) in form.socials" :key="i" class="mb-2 flex flex-wrap items-center gap-2">
           <el-select v-model="s.platform" class="w-[128px] shrink-0">
             <el-option v-for="(label, key) in SOCIAL_PLATFORM" :key="key" :label="label" :value="key" />
@@ -585,7 +585,7 @@ onMounted(async () => {
         </div>
         <el-button size="small" text type="primary" class="!px-0" @click="addSocial">+ 添加社交账号</el-button>
 
-        <p class="mt-4 mb-2 border-l-2 border-blue-500 pl-2 text-xs font-medium text-slate-600">结算与合作状态</p>
+        <p class="mt-4 mb-2 border-l-2 border-[var(--info)] pl-2 text-xs font-medium text-slate-600">结算与合作状态</p>
         <div class="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
           <label class="block">
             <span class="mb-1 block text-xs text-slate-500">结算主体</span>
@@ -604,7 +604,7 @@ onMounted(async () => {
         </div>
 
         <template v-if="canSensitive">
-          <p class="mt-4 mb-2 border-l-2 border-amber-500 pl-2 text-xs font-medium text-slate-600">
+          <p class="mt-4 mb-2 border-l-2 border-[var(--warn)] pl-2 text-xs font-medium text-slate-600">
             收款与税票（仅管理员可见）
           </p>
           <div class="space-y-3">
@@ -623,7 +623,7 @@ onMounted(async () => {
           收款账户与税票备注仅管理员可查看与维护。
         </p>
 
-        <p class="mt-4 mb-2 border-l-2 border-blue-500 pl-2 text-xs font-medium text-slate-600">备注</p>
+        <p class="mt-4 mb-2 border-l-2 border-[var(--info)] pl-2 text-xs font-medium text-slate-600">备注</p>
         <el-input v-model="form.note" type="textarea" :rows="2" placeholder="合作偏好、沟通习惯等" />
       </div>
       <template #footer>
@@ -660,7 +660,7 @@ onMounted(async () => {
             <div class="grid grid-cols-3 gap-1.5" :class="useCustomLayout ? 'opacity-50' : ''">
               <button v-for="p in COMP_CARD_PRESETS" :key="p" type="button"
                 class="rounded-lg border px-1.5 py-2 text-center transition"
-                :class="compPreset === p && !useCustomLayout ? 'border-blue-500 bg-blue-50 ring-2 ring-blue-500/15' : 'border-slate-200 hover:border-slate-300'"
+                :class="compPreset === p && !useCustomLayout ? 'border-[var(--info)] bg-[var(--info-soft)] ring-2 ring-[var(--info)]' : 'border-slate-200 hover:border-slate-300'"
                 :title="COMP_CARD_PRESET_META[p].hint"
                 @click="compPreset = p; compUseCustom = false; refreshCompPreview()">
                 <span class="block text-xs font-medium text-slate-900">{{ COMP_CARD_PRESET_META[p].label }}</span>
@@ -675,7 +675,7 @@ onMounted(async () => {
                 <p class="text-xs font-medium text-slate-700">自己排版</p>
                 <p class="text-[11px] leading-4 text-slate-500">
                   像海报一样拖区块：位置、字号、配色都能改，竖版横版各存一份。
-                  <span v-if="compLayout" class="text-emerald-600">当前方向已有一份版式。</span>
+                  <span v-if="compLayout" class="text-[var(--ok)]">当前方向已有一份版式。</span>
                 </p>
               </div>
               <el-button size="small" type="primary" plain @click="openDesigner">

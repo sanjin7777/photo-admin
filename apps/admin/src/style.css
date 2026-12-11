@@ -3,8 +3,9 @@
 @tailwind utilities;
 
 html, body, #app { min-height: 100%; }
-body { @apply bg-slate-100 text-slate-900 antialiased; }
-.card { @apply rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200; }
+/* 画布用暖白纸色，卡片才是纯白：靠「纸 vs 白纸」的细微差别分层，不靠阴影堆叠 */
+body { @apply bg-paper text-ink antialiased; }
+/* .card 已迁到 styles/theme.css（新令牌：发丝线 + 轻投影） */
 .tap { min-height: 44px; min-width: 44px; }
 /* 与前台同名工具类：表格标题/副标题统一单行截断，避免行高参差 */
 .clamp-1 { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }

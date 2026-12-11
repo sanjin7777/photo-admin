@@ -28,13 +28,13 @@ watch(() => route.fullPath, () => {
 </script>
 
 <template>
-  <div v-if="error" class="rounded-xl border border-red-200 bg-red-50 p-6">
-    <h2 class="text-base font-semibold text-red-700">页面加载出错了</h2>
-    <p class="mt-2 text-sm text-red-600">该页面渲染异常，其他功能不受影响，可以重试或返回概览。</p>
-    <p class="mt-1 break-all text-xs text-red-400">{{ error.message }}</p>
+  <div v-if="error" class="rounded-xl border border-[var(--danger-soft)] bg-[var(--danger-soft)] p-6">
+    <h2 class="text-base font-semibold text-[var(--danger)]">页面加载出错了</h2>
+    <p class="mt-2 text-sm text-[var(--danger)]">该页面渲染异常，其他功能不受影响，可以重试或返回概览。</p>
+    <p class="mt-1 break-all text-xs text-[var(--danger)]">{{ error.message }}</p>
     <div class="mt-4 flex gap-2">
-      <button class="rounded-lg bg-red-600 px-3 py-1.5 text-sm text-white hover:bg-red-700" @click="retry">重试本页</button>
-      <RouterLink to="/" class="rounded-lg border border-red-200 bg-white px-3 py-1.5 text-sm text-red-600 hover:bg-red-100">返回概览</RouterLink>
+      <button class="rounded-lg bg-[var(--danger)] px-3 py-1.5 text-sm text-white hover:bg-[var(--danger)]" @click="retry">重试本页</button>
+      <RouterLink to="/" class="rounded-lg border border-[var(--danger-soft)] bg-[var(--surface)] px-3 py-1.5 text-sm text-[var(--danger)] hover:bg-[var(--danger-soft)]">返回概览</RouterLink>
     </div>
   </div>
   <div v-else :key="resetKey">

@@ -89,7 +89,7 @@ function onChange(value: string | string[]): void {
         <span class="rounded-full px-1.5 py-0.5 text-[11px]" :class="metaOf(MEMBER_LEVEL, o.level).cls">
           {{ metaOf(MEMBER_LEVEL, o.level).label }}
         </span>
-        <span v-if="o.status === 'FROZEN'" class="rounded-full bg-rose-50 px-1.5 py-0.5 text-[11px] text-rose-600">冻结</span>
+        <span v-if="o.status === 'FROZEN'" class="rounded-full bg-[var(--danger-soft)] px-1.5 py-0.5 text-[11px] text-[var(--danger)]">冻结</span>
       </span>
     </el-option>
   </el-select>

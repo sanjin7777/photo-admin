@@ -19,7 +19,7 @@ const mmss = (s: number): string => `${Math.floor(s / 60)}:${String(s % 60).padS
     :show-close="false"
   >
     <p class="text-sm leading-relaxed text-slate-600">
-      为保护账号安全，<span class="font-semibold tabular-nums text-rose-600">{{ mmss(secondsLeft) }}</span> 后将自动退出登录。点击「保持登录」可继续当前会话。
+      为保护账号安全，<span class="font-semibold tabular-nums text-[var(--danger)]">{{ mmss(secondsLeft) }}</span> 后将自动退出登录。点击「保持登录」可继续当前会话。
     </p>
     <template #footer>
       <el-button @click="logoutNow">退出登录</el-button>

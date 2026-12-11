@@ -697,7 +697,7 @@ onMounted(async () => {
 <template>
   <section class="space-y-3">
     <header class="flex flex-wrap items-center gap-2">
-      <h1 class="text-lg font-semibold text-slate-900">商单管理</h1>
+      <h1 class="page-title">商单管理</h1>
       <p class="text-xs text-slate-500">金额与抽成在建单时固化；进入结算批次后不可再改</p>
       <div class="ml-auto flex flex-wrap items-center gap-2">
         <el-button :loading="exporting" @click="exportCsv">导出 CSV</el-button>
@@ -706,7 +706,7 @@ onMounted(async () => {
       </div>
     </header>
 
-    <div class="flex flex-wrap items-center gap-2 rounded-xl bg-white p-2">
+    <div class="flex flex-wrap items-center gap-2 rounded-xl bg-[var(--surface)] p-2">
       <el-input v-model="keyword" placeholder="单号 / 达人 / 品牌 / 内容" clearable style="width: 220px"
         @keyup.enter="search" @clear="search" />
       <el-select v-model="status" placeholder="全部状态" clearable style="width: 130px" @change="search">
@@ -738,7 +738,7 @@ onMounted(async () => {
             <span class="rounded px-1.5 py-0.5 text-xs" :class="kolBadge(KOL_ORDER_STATUS, row.status as string).cls">
               {{ kolBadge(KOL_ORDER_STATUS, row.status as string).label }}
             </span>
-            <span v-if="row.settled" class="ml-1 text-xs text-emerald-600">已结算</span>
+            <span v-if="row.settled" class="ml-1 text-xs text-[var(--ok)]">已结算</span>
           </template>
           <template v-else-if="column.key === 'grossCent'">{{ money(row.grossCent as number) }}</template>
           <template v-else-if="column.key === 'commissionCent'">
@@ -966,9 +966,9 @@ onMounted(async () => {
         <template v-if="importPreview">
           <div class="flex flex-wrap gap-2 text-xs">
             <span class="rounded bg-slate-100 px-2 py-1">共 {{ importPreview.total }} 行</span>
-            <span class="rounded bg-emerald-50 px-2 py-1 text-emerald-700">可导入 {{ importPreview.ok }}</span>
-            <span class="rounded bg-amber-50 px-2 py-1 text-amber-700">需留意 {{ importPreview.warn }}</span>
-            <span class="rounded bg-rose-50 px-2 py-1 text-rose-700">有问题 {{ importPreview.error }}</span>
+            <span class="rounded bg-[var(--ok-soft)] px-2 py-1 text-[var(--ok)]">可导入 {{ importPreview.ok }}</span>
+            <span class="rounded bg-[var(--warn-soft)] px-2 py-1 text-[var(--warn)]">需留意 {{ importPreview.warn }}</span>
+            <span class="rounded bg-[var(--danger-soft)] px-2 py-1 text-[var(--danger)]">有问题 {{ importPreview.error }}</span>
           </div>
           <el-alert v-if="importPreview.fatal" type="error" :closable="false" :title="importPreview.fatal" />
           <el-alert v-if="importPreview.unknownColumns.length" type="warning" :closable="false"
@@ -978,7 +978,7 @@ onMounted(async () => {
             <el-table-column prop="row" label="行" width="60" />
             <el-table-column label="状态" width="90">
               <template #default="{ row }">
-                <span :class="row.status === 'OK' ? 'text-emerald-600' : row.status === 'WARN' ? 'text-amber-600' : 'text-rose-600'">
+                <span :class="row.status === 'OK' ? 'text-[var(--ok)]' : row.status === 'WARN' ? 'text-[var(--warn)]' : 'text-[var(--danger)]'">
                   {{ row.status === 'OK' ? '可导入' : row.status === 'WARN' ? '需留意' : '有问题' }}
                 </span>
               </template>
@@ -1007,7 +1007,7 @@ onMounted(async () => {
             <el-table-column label="提示" min-width="200">
               <template #default="{ row }">
                 <p v-for="(m, i) in row.messages" :key="i" class="text-xs"
-                  :class="row.status === 'ERROR' ? 'text-rose-600' : 'text-slate-500'">{{ m }}</p>
+                  :class="row.status === 'ERROR' ? 'text-[var(--danger)]' : 'text-slate-500'">{{ m }}</p>
               </template>
             </el-table-column>
           </el-table>
@@ -1064,7 +1064,7 @@ onMounted(async () => {
               <el-input v-model="commentText" type="textarea" :rows="2" maxlength="1000" placeholder="例如：品牌确认选题，明天出脚本" @keyup.ctrl.enter="addComment" />
               <el-button type="primary" :loading="commentSaving" :disabled="!commentText.trim()" @click="addComment">添加</el-button>
             </div>
-            <p v-else class="mt-1.5 rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] text-amber-700">
+            <p v-else class="mt-1.5 rounded-lg bg-[var(--warn-soft)] px-2 py-1.5 text-[11px] text-[var(--warn)]">
               这张单已完成，沟通记录已锁定；要补记请先「撤销完成」。
             </p>
           </div>
@@ -1092,7 +1092,7 @@ onMounted(async () => {
               <el-input v-model="promoForm.note" placeholder="备注（投了什么）" class="!w-52" />
               <el-button :loading="promoSaving" @click="addPromotion">记一笔</el-button>
             </div>
-            <p v-else class="mt-1.5 rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] text-amber-700">
+            <p v-else class="mt-1.5 rounded-lg bg-[var(--warn-soft)] px-2 py-1.5 text-[11px] text-[var(--warn)]">
               这张单已完成，推广费已锁定；要补记请先「撤销完成」。
             </p>
             <p class="mt-1 text-[11px] text-slate-400">推广费不是收入，也不参与抽成计算，只用于统计这一单的真实投入。</p>

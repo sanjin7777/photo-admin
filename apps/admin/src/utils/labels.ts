@@ -7,73 +7,73 @@ import { formatPoints } from '@photo/shared';
 type Meta = { label: string; cls: string };
 
 export const EVENT_STATUS: Record<string, Meta> = {
-  DRAFT: { label: '草稿', cls: 'bg-slate-100 text-slate-600' },
-  PUBLISHED: { label: '已发布', cls: 'bg-blue-50 text-blue-700' },
-  REGISTRATION_OPEN: { label: '报名中', cls: 'bg-emerald-50 text-emerald-700' },
-  REGISTRATION_CLOSED: { label: '报名截止', cls: 'bg-amber-50 text-amber-700' },
-  ONGOING: { label: '进行中', cls: 'bg-indigo-50 text-indigo-700' },
-  FINISHED: { label: '已结束', cls: 'bg-slate-100 text-slate-500' },
-  CANCELLED: { label: '已取消', cls: 'bg-rose-50 text-rose-600' },
+  DRAFT: { label: '草稿', cls: 'bg-[var(--line-2)] text-[var(--fg-3)]' },
+  PUBLISHED: { label: '已发布', cls: 'bg-[var(--info-soft)] text-[var(--info)]' },
+  REGISTRATION_OPEN: { label: '报名中', cls: 'bg-[var(--ok-soft)] text-[var(--ok)]' },
+  REGISTRATION_CLOSED: { label: '报名截止', cls: 'bg-[var(--warn-soft)] text-[var(--warn-2)]' },
+  ONGOING: { label: '进行中', cls: 'bg-[var(--surface-2)] text-[#4F4A6B]' },
+  FINISHED: { label: '已结束', cls: 'bg-[var(--line-2)] text-[var(--fg-4)]' },
+  CANCELLED: { label: '已取消', cls: 'bg-[var(--danger-soft)] text-[var(--danger-2)]' },
 };
 
 export const VISIBILITY: Record<string, Meta> = {
-  PUBLIC: { label: '公开', cls: 'bg-slate-100 text-slate-600' },
-  VIP: { label: 'VIP', cls: 'bg-rose-50 text-rose-600' },
-  SVIP: { label: 'SVIP', cls: 'bg-amber-50 text-amber-700' },
+  PUBLIC: { label: '公开', cls: 'bg-[var(--line-2)] text-[var(--fg-3)]' },
+  VIP: { label: 'VIP', cls: 'bg-[var(--danger-soft)] text-[var(--danger-2)]' },
+  SVIP: { label: 'SVIP', cls: 'bg-[var(--warn-soft)] text-[var(--warn-2)]' },
 };
 
 export const REGISTRATION_STATUS: Record<string, Meta> = {
   // WAITLISTED / OFFERED 为候补时代的历史状态，仍可能出现在旧记录里
-  WAITLISTED: { label: '候补中', cls: 'bg-slate-100 text-slate-600' },
-  OFFERED: { label: '待确认递补', cls: 'bg-amber-50 text-amber-700' },
-  EXPIRED: { label: '已失效', cls: 'bg-slate-100 text-slate-400' },
-  PENDING_PAYMENT: { label: '待支付', cls: 'bg-amber-50 text-amber-700' },
-  CONFIRMED: { label: '已确认', cls: 'bg-emerald-50 text-emerald-700' },
-  REFUND_PENDING: { label: '退款中', cls: 'bg-amber-50 text-amber-700' },
-  REFUNDED: { label: '已退款', cls: 'bg-slate-100 text-slate-500' },
-  CHECKED_IN: { label: '已签到', cls: 'bg-blue-50 text-blue-700' },
-  COMPLETED: { label: '已完成', cls: 'bg-emerald-50 text-emerald-700' },
-  CANCELLED: { label: '已取消', cls: 'bg-slate-100 text-slate-400' },
+  WAITLISTED: { label: '候补中', cls: 'bg-[var(--line-2)] text-[var(--fg-3)]' },
+  OFFERED: { label: '待确认递补', cls: 'bg-[var(--warn-soft)] text-[var(--warn-2)]' },
+  EXPIRED: { label: '已失效', cls: 'bg-[var(--line-2)] text-[var(--fg-4)]' },
+  PENDING_PAYMENT: { label: '待支付', cls: 'bg-[var(--warn-soft)] text-[var(--warn-2)]' },
+  CONFIRMED: { label: '已确认', cls: 'bg-[var(--ok-soft)] text-[var(--ok)]' },
+  REFUND_PENDING: { label: '退款中', cls: 'bg-[var(--warn-soft)] text-[var(--warn-2)]' },
+  REFUNDED: { label: '已退款', cls: 'bg-[var(--line-2)] text-[var(--fg-4)]' },
+  CHECKED_IN: { label: '已签到', cls: 'bg-[var(--info-soft)] text-[var(--info)]' },
+  COMPLETED: { label: '已完成', cls: 'bg-[var(--ok-soft)] text-[var(--ok)]' },
+  CANCELLED: { label: '已取消', cls: 'bg-[var(--line-2)] text-[var(--fg-4)]' },
 };
 
 export const PAYMENT_STATUS: Record<string, Meta> = {
-  NOT_REQUIRED: { label: '无需支付', cls: 'bg-slate-100 text-slate-500' },
-  UNPAID: { label: '待线下支付', cls: 'bg-amber-50 text-amber-700' },
-  PAID: { label: '已收款', cls: 'bg-emerald-50 text-emerald-700' },
-  REFUNDED: { label: '已退款', cls: 'bg-slate-100 text-slate-500' },
+  NOT_REQUIRED: { label: '无需支付', cls: 'bg-[var(--line-2)] text-[var(--fg-4)]' },
+  UNPAID: { label: '待线下支付', cls: 'bg-[var(--warn-soft)] text-[var(--warn-2)]' },
+  PAID: { label: '已收款', cls: 'bg-[var(--ok-soft)] text-[var(--ok)]' },
+  REFUNDED: { label: '已退款', cls: 'bg-[var(--line-2)] text-[var(--fg-4)]' },
 };
 
 export const REGISTRATION_SOURCE: Record<string, Meta> = {
-  ONLINE: { label: '线上报名', cls: 'bg-blue-50 text-blue-700' },
-  MANUAL: { label: '线下录入', cls: 'bg-amber-50 text-amber-700' },
+  ONLINE: { label: '线上报名', cls: 'bg-[var(--info-soft)] text-[var(--info)]' },
+  MANUAL: { label: '线下录入', cls: 'bg-[var(--warn-soft)] text-[var(--warn-2)]' },
 };
 
 export const VOTE_STATUS: Record<string, Meta> = {
-  DRAFT: { label: '草稿', cls: 'bg-slate-100 text-slate-600' },
-  OPEN: { label: '进行中', cls: 'bg-emerald-50 text-emerald-700' },
-  CLOSED: { label: '已截止', cls: 'bg-amber-50 text-amber-700' },
-  PUBLISHED: { label: '结果已发布', cls: 'bg-blue-50 text-blue-700' },
+  DRAFT: { label: '草稿', cls: 'bg-[var(--line-2)] text-[var(--fg-3)]' },
+  OPEN: { label: '进行中', cls: 'bg-[var(--ok-soft)] text-[var(--ok)]' },
+  CLOSED: { label: '已截止', cls: 'bg-[var(--warn-soft)] text-[var(--warn-2)]' },
+  PUBLISHED: { label: '结果已发布', cls: 'bg-[var(--info-soft)] text-[var(--info)]' },
 };
 
 export const MEMBER_LEVEL: Record<string, Meta> = {
-  NONE: { label: '普通用户', cls: 'bg-slate-100 text-slate-600' },
-  VIP: { label: 'VIP', cls: 'bg-rose-50 text-rose-600' },
-  SVIP: { label: 'SVIP', cls: 'bg-amber-50 text-amber-700' },
+  NONE: { label: '普通用户', cls: 'bg-[var(--line-2)] text-[var(--fg-3)]' },
+  VIP: { label: 'VIP', cls: 'bg-[var(--danger-soft)] text-[var(--danger-2)]' },
+  SVIP: { label: 'SVIP', cls: 'bg-[var(--warn-soft)] text-[var(--warn-2)]' },
 };
 
 export const REFUND_STATUS: Record<string, Meta> = {
-  REQUESTED: { label: '待审核', cls: 'bg-amber-50 text-amber-700' },
-  APPROVED: { label: '已通过', cls: 'bg-blue-50 text-blue-700' },
-  REFUNDING: { label: '退款中', cls: 'bg-blue-50 text-blue-700' },
-  REFUNDED: { label: '已退款', cls: 'bg-emerald-50 text-emerald-700' },
-  REJECTED: { label: '已驳回', cls: 'bg-slate-100 text-slate-500' },
+  REQUESTED: { label: '待审核', cls: 'bg-[var(--warn-soft)] text-[var(--warn-2)]' },
+  APPROVED: { label: '已通过', cls: 'bg-[var(--info-soft)] text-[var(--info)]' },
+  REFUNDING: { label: '退款中', cls: 'bg-[var(--info-soft)] text-[var(--info)]' },
+  REFUNDED: { label: '已退款', cls: 'bg-[var(--ok-soft)] text-[var(--ok)]' },
+  REJECTED: { label: '已驳回', cls: 'bg-[var(--line-2)] text-[var(--fg-4)]' },
 };
 
 export const TXN_DIRECTION: Record<string, Meta> = {
-  IN: { label: '入账', cls: 'bg-emerald-50 text-emerald-700' },
-  OUT: { label: '扣款（结算）', cls: 'bg-rose-50 text-rose-600' },
-  FREEZE: { label: '冻结（预扣）', cls: 'bg-amber-50 text-amber-700' },
-  UNFREEZE: { label: '解冻（退回）', cls: 'bg-blue-50 text-blue-700' },
+  IN: { label: '入账', cls: 'bg-[var(--ok-soft)] text-[var(--ok)]' },
+  OUT: { label: '扣款（结算）', cls: 'bg-[var(--danger-soft)] text-[var(--danger-2)]' },
+  FREEZE: { label: '冻结（预扣）', cls: 'bg-[var(--warn-soft)] text-[var(--warn-2)]' },
+  UNFREEZE: { label: '解冻（退回）', cls: 'bg-[var(--info-soft)] text-[var(--info)]' },
 };
 
 export const AUDIT_ACTION: Record<string, string> = {
@@ -121,7 +121,7 @@ export const TARGET_TYPE: Record<string, string> = {
   upload: '上传文件',
 };
 
-const FALLBACK: Meta = { label: '—', cls: 'bg-slate-100 text-slate-500' };
+const FALLBACK: Meta = { label: '—', cls: 'bg-[var(--line-2)] text-[var(--fg-4)]' };
 
 export function metaOf(table: Record<string, Meta>, key: string | null | undefined): Meta {
   if (!key) return FALLBACK;

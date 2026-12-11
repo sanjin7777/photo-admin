@@ -7,6 +7,8 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import type { SceneDto } from '@photo/shared';
 import { sceneUpsertSchema } from '@photo/shared';
+import PageHeader from '../components/ui/PageHeader.vue';
+import EmptyState from '../components/ui/EmptyState.vue';
 import { api } from '../api';
 import { useUiStore } from '../stores/ui';
 import ImageUploader from '../components/ImageUploader.vue';
@@ -184,24 +186,22 @@ async function remove(s: SceneDto): Promise<void> {
 
 <template>
   <section>
-    <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <h1 class="text-xl font-semibold text-slate-900">场景管理</h1>
-        <p class="mt-1 text-sm text-slate-500">
-          一个场地可挂多个场景（如 A厅 / 自然光棚），按场地分组管理；新建场次时下拉选场景，自动带出场地与照片。
-        </p>
-      </div>
+    <PageHeader
+      eyebrow="运营 · 场地"
+      title="场景管理"
+      description="一个场地可挂多个场景（如 A厅 / 自然光棚），按场地分组管理；新建场次时下拉选场景，自动带出场地与照片。"
+    >
       <el-button type="primary" @click="openCreate">+ 新增场景</el-button>
-    </div>
+    </PageHeader>
 
     <div class="space-y-4">
-      <div v-for="g in groupedScenes" :key="g.venue" class="overflow-hidden rounded-xl border border-slate-200 bg-white">
-        <div class="flex items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-3 py-2.5">
+      <div v-for="g in groupedScenes" :key="g.venue" class="overflow-hidden card">
+        <div class="flex items-center justify-between gap-2 border-b border-line bg-[var(--surface-2)] px-4 py-2.5">
           <div class="min-w-0">
             <p class="text-sm font-semibold text-slate-900">{{ g.venue }}</p>
             <p class="truncate text-xs text-slate-500">{{ g.address || '未填地址' }}</p>
           </div>
-          <span class="shrink-0 rounded-full bg-slate-200/70 px-2 py-0.5 text-xs text-slate-600">{{ g.count }} 个场景</span>
+          <span class="chip chip-neutral shrink-0">{{ g.count }} 个场景</span>
         </div>
 
         <ResponsiveTable :rows="g.rows" :columns="sceneColumns" :show-toolbar="false" empty-text="该场地还没有场景">
@@ -225,17 +225,19 @@ async function remove(s: SceneDto): Promise<void> {
             </template>
             <template v-else-if="column.key === 'actions'">
               <div class="flex justify-end gap-2">
-                <el-button size="small" @click="openEdit(row.raw as SceneDto)">编辑</el-button>
-                <el-button size="small" text type="danger" @click="remove(row.raw as SceneDto)">删除</el-button>
+                <el-button link size="small" @click="openEdit(row.raw as SceneDto)">编辑</el-button>
+                <el-button link type="danger" size="small" @click="remove(row.raw as SceneDto)">删除</el-button>
               </div>
             </template>
           </template>
         </ResponsiveTable>
       </div>
 
-      <div v-if="!loading && !scenes.length" class="rounded-xl border border-slate-200 bg-white px-3 py-14 text-center">
-        <p class="text-sm text-slate-600">还没有场景档案</p>
-        <p class="mt-1 text-xs text-slate-500">点右上角「+ 新增场景」，先填所属场地，再录入场景照片与信息</p>
+      <div v-if="!loading && !scenes.length" class="card">
+        <EmptyState icon="building" title="还没有场景档案"
+          description="先建场地，再给场地挂场景；建好后新建场次时就能直接下拉选，自动带出地址与照片。">
+          <el-button type="primary" @click="openCreate">新增场景</el-button>
+        </EmptyState>
       </div>
 
       <AppPagination
@@ -251,7 +253,7 @@ async function remove(s: SceneDto): Promise<void> {
 
     <el-dialog v-model="dialogOpen" :title="editingId ? '编辑场景' : '新增场景'" width="min(680px, 94vw)" top="8vh" destroy-on-close>
       <div class="max-h-[64vh] overflow-y-auto pr-1">
-        <section class="rounded-xl border border-slate-200 p-4">
+        <section class="card p-4">
           <h4 class="mb-3 text-sm font-semibold text-slate-900">场地信息</h4>
           <el-form label-width="96px" label-position="left">
             <el-form-item label="所属场地" required>

@@ -319,7 +319,7 @@ onMounted(async () => {
 <template>
   <section class="space-y-3">
     <header class="flex flex-wrap items-center gap-2">
-      <h1 class="text-lg font-semibold text-slate-900">结算管理</h1>
+      <h1 class="page-title">结算管理</h1>
       <p class="text-xs text-slate-500">按「达人 + 期间」成批结算；批次生成后金额固化，作废后商单回到可结算</p>
       <div class="ml-auto flex flex-wrap items-center gap-2">
         <el-button :loading="exporting" @click="exportCsv">导出 CSV</el-button>
@@ -328,7 +328,7 @@ onMounted(async () => {
       </div>
     </header>
 
-    <div class="flex flex-wrap items-center gap-2 rounded-xl bg-white p-2">
+    <div class="flex flex-wrap items-center gap-2 rounded-xl bg-[var(--surface)] p-2">
       <el-input v-model="keyword" placeholder="批次号 / 达人" clearable style="width: 220px"
         @keyup.enter="search" @clear="search" />
       <el-select v-model="status" placeholder="全部状态" clearable style="width: 130px" @change="search">

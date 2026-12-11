@@ -5,6 +5,8 @@
  */
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
 import type { AdminVoteCampaignDto, ModelProfileDto, VoteLiveDto } from '@photo/shared';
+import PageHeader from '../components/ui/PageHeader.vue';
+import EmptyState from '../components/ui/EmptyState.vue';
 import { api } from '../api';
 import { useUiStore } from '../stores/ui';
 import ImageUploader from '../components/ImageUploader.vue';
@@ -290,68 +292,67 @@ async function saveEdit(): Promise<void> {
 
 <template>
   <section>
-    <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <h1 class="text-xl font-semibold text-slate-900">服装投票</h1>
-        <p class="mt-1 text-sm text-slate-500">仅 SVIP 会员可参与；同一人可改票，前台只展示聚合结果。</p>
-      </div>
+    <PageHeader
+      eyebrow="运营 · 投票"
+      title="服装投票"
+      description="仅 SVIP 会员可参与；同一人可改票，前台只展示聚合结果。"
+    >
       <el-button type="primary" @click="openCreate">+ 新建投票</el-button>
-    </div>
+    </PageHeader>
 
-    <div class="overflow-hidden rounded-xl border border-slate-200 bg-white">
-      <table class="hidden w-full text-left text-sm md:table">
-        <thead class="bg-slate-50 text-xs text-slate-500">
+    <div class="overflow-hidden card">
+      <table class="dt hidden md:table">
+        <thead>
           <tr>
-            <th class="px-3 py-2.5 font-medium">活动</th>
-            <th class="px-3 py-2.5 font-medium">方案</th>
-            <th class="px-3 py-2.5 font-medium">时间</th>
-            <th class="px-3 py-2.5 font-medium">票数</th>
-            <th class="px-3 py-2.5 font-medium">状态</th>
-            <th class="px-3 py-2.5 text-right font-medium">操作</th>
+            <th style="width: 40%">活动</th>
+            <th style="width: 92px">方案</th>
+            <th style="width: 152px">投票时间</th>
+            <th style="width: 96px">票数</th>
+            <th style="width: 92px">状态</th>
+            <th class="text-right" style="width: 156px">操作</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="c in pagedCampaigns" :key="c.id" class="border-t border-slate-100 hover:bg-slate-50/60">
-            <td class="px-3 py-2.5">
+          <tr v-for="c in pagedCampaigns" :key="c.id">
+            <td>
               <div class="flex items-center gap-2.5">
-                <div class="relative h-11 w-11 shrink-0 overflow-hidden rounded-md bg-slate-100">
-                  <span class="absolute inset-0 flex items-center justify-center text-[11px] text-slate-500">无图</span>
+                <div class="relative h-9 w-9 shrink-0 overflow-hidden rounded-md bg-[var(--surface-3)]">
+                  <span class="absolute inset-0 flex items-center justify-center text-[10px] text-slate-400">无图</span>
                   <img v-if="c.options[0]?.imageUrl" :src="c.options[0].imageUrl" alt="" class="absolute inset-0 h-full w-full object-cover" @error="hideBroken" />
                 </div>
                 <div class="min-w-0">
-                  <p class="clamp-1 font-medium text-slate-900" :title="c.title">{{ c.title }}</p>
-                  <p v-if="c.model" class="clamp-1 text-xs text-slate-500">模特：{{ c.model.stageName }}</p>
+                  <p class="clamp-1 text-[13px] font-medium text-ink" :title="c.title">{{ c.title }}</p>
+                  <p class="clamp-1 text-[11.5px] text-slate-400">
+                    <template v-if="c.model">模特 {{ c.model.stageName }} · </template>{{ c.options.filter((o) => o.imageUrl).length }} 张带图
+                  </p>
                 </div>
               </div>
             </td>
-            <td class="whitespace-nowrap px-3 py-2.5 text-slate-600">
-              {{ c.options.length }} 个方案
-              <p class="text-xs text-slate-500">{{ c.options.filter((o) => o.imageUrl).length }} 张带图</p>
+            <td class="whitespace-nowrap text-[12.5px] text-ink-2">{{ c.options.length }} 个方案</td>
+            <td class="whitespace-nowrap text-[11.5px] text-slate-500">
+              {{ shortTime(c.openAt) }}<span class="px-1 text-slate-300">–</span>{{ shortTime(c.closeAt) }}
             </td>
-            <td class="whitespace-nowrap px-3 py-2.5 text-xs text-slate-500">
-              {{ shortTime(c.openAt) }} – {{ shortTime(c.closeAt) }}
+            <td>
+              <p class="text-[13px] text-ink"><span class="font-medium">{{ c.totalVotes }}</span> 票</p>
+              <p class="text-[11px] text-slate-400">{{ c.lastVotedAt ? shortTime(c.lastVotedAt) : '暂无投票' }}</p>
             </td>
-            <td class="px-3 py-2.5 text-slate-600">
-              <span class="font-medium text-slate-900">{{ c.totalVotes }}</span> 票
-              <p class="text-xs text-slate-500">{{ c.lastVotedAt ? shortTime(c.lastVotedAt) : '暂无投票' }}</p>
+            <td class="whitespace-nowrap">
+              <span class="chip" :class="metaOf(VOTE_STATUS, c.status).cls">{{ metaOf(VOTE_STATUS, c.status).label }}</span>
             </td>
-            <td class="whitespace-nowrap px-3 py-2.5">
-              <span class="rounded-full px-2 py-0.5 text-xs" :class="metaOf(VOTE_STATUS, c.status).cls">
-                {{ metaOf(VOTE_STATUS, c.status).label }}
-              </span>
-            </td>
-            <td class="px-3 py-2.5 text-right whitespace-nowrap">
-              <el-button size="small" @click="openLive(c)">查看</el-button>
-              <el-button v-if="c.status !== 'PUBLISHED'" size="small" @click="openEdit(c)">修改</el-button>
-              <el-button v-if="c.status === 'DRAFT'" size="small" type="primary" @click="openCampaign(c)">开放投票</el-button>
-              <el-button v-if="c.status === 'OPEN' || c.status === 'CLOSED'" size="small" @click="publish(c)">结束并发布</el-button>
-              <span v-if="c.status === 'PUBLISHED'" class="text-xs text-slate-500">已发布</span>
+            <td class="whitespace-nowrap text-right">
+              <el-button link type="primary" size="small" @click="openLive(c)">查看</el-button>
+              <el-button v-if="c.status !== 'PUBLISHED'" link size="small" @click="openEdit(c)">修改</el-button>
+              <el-button v-if="c.status === 'DRAFT'" link type="primary" size="small" @click="openCampaign(c)">开放投票</el-button>
+              <el-button v-if="c.status === 'OPEN' || c.status === 'CLOSED'" link size="small" @click="publish(c)">结束并发布</el-button>
+              <span v-if="c.status === 'PUBLISHED'" class="text-[12px] text-slate-300">已发布</span>
             </td>
           </tr>
           <tr v-if="!loading && !campaigns.length">
-            <td colspan="6" class="px-3 py-14 text-center">
-              <p class="text-sm text-slate-600">还没有投票活动</p>
-              <p class="mt-1 text-xs text-slate-500">点右上角「+ 新建投票」开始</p>
+            <td colspan="6" class="!py-8">
+              <EmptyState icon="vote" title="还没有投票活动"
+                description="新建投票后先存为草稿，确认方案无误再开放给 SVIP 会员投票。">
+                <el-button type="primary" @click="openCreate">新建投票</el-button>
+              </EmptyState>
             </td>
           </tr>
         </tbody>
@@ -391,7 +392,7 @@ async function saveEdit(): Promise<void> {
     <!-- 新建弹窗 -->
     <el-dialog v-model="dialogOpen" title="新建投票" width="min(760px, 94vw)" top="7vh" destroy-on-close>
       <div class="max-h-[66vh] space-y-4 overflow-y-auto pr-1">
-        <section class="rounded-xl border border-slate-200 p-4">
+        <section class="card p-4">
           <h4 class="mb-3 text-sm font-semibold text-slate-900">基本信息</h4>
           <el-form label-width="86px" label-position="left">
             <el-form-item label="活动标题" required>
@@ -417,7 +418,7 @@ async function saveEdit(): Promise<void> {
           </el-form>
         </section>
 
-        <section class="rounded-xl border border-slate-200 p-4">
+        <section class="card p-4">
           <div class="mb-1 flex items-center justify-between">
             <h4 class="text-sm font-semibold text-slate-900">服装方案</h4>
             <el-button size="small" @click="addOption">+ 添加方案</el-button>
@@ -455,7 +456,7 @@ async function saveEdit(): Promise<void> {
         <p class="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500">
           投票进行中也可以修改：新增方案、改名、换图都放行；{{ editStatus === 'DRAFT' ? '草稿可自由增删方案。' : '已有票的方案不能删除。' }}
         </p>
-        <section class="rounded-xl border border-slate-200 p-4">
+        <section class="card p-4">
           <h4 class="mb-3 text-sm font-semibold text-slate-900">基本信息</h4>
           <el-form label-width="86px" label-position="left">
             <el-form-item label="活动标题" required>
@@ -481,7 +482,7 @@ async function saveEdit(): Promise<void> {
           </el-form>
         </section>
 
-        <section class="rounded-xl border border-slate-200 p-4">
+        <section class="card p-4">
           <div class="mb-3 flex items-center justify-between">
             <h4 class="text-sm font-semibold text-slate-900">服装方案</h4>
             <el-button size="small" @click="addEditOption">+ 添加方案</el-button>
@@ -491,8 +492,8 @@ async function saveEdit(): Promise<void> {
               <div class="mb-2 flex items-center gap-2">
                 <span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-200 text-xs text-slate-600">{{ i + 1 }}</span>
                 <el-input v-model="o.name" placeholder="方案名称" class="!flex-1" />
-                <span v-if="o.voteCount > 0" class="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">{{ o.voteCount }} 票</span>
-                <span v-else-if="!o.id" class="shrink-0 rounded-full bg-blue-50 px-2 py-0.5 text-xs text-blue-700">新增</span>
+                <span v-if="o.voteCount > 0" class="shrink-0 rounded-full bg-[var(--ok-soft)] px-2 py-0.5 text-xs text-[var(--ok)]">{{ o.voteCount }} 票</span>
+                <span v-else-if="!o.id" class="shrink-0 rounded-full bg-[var(--info-soft)] px-2 py-0.5 text-xs text-[var(--info)]">新增</span>
                 <el-button size="small" text type="danger" :disabled="editOptions.length <= 2 || o.voteCount > 0" @click="removeEditOption(i)">删除</el-button>
               </div>
               <ImageUploader v-model="o.images" :max="1" cover-hint="" />
@@ -513,7 +514,7 @@ async function saveEdit(): Promise<void> {
     <el-dialog v-model="liveOpen" title="实时投票情况" width="min(820px, 94vw)" top="6vh" destroy-on-close @closed="closeLive">
       <div v-loading="liveLoading" class="max-h-[70vh] space-y-4 overflow-y-auto pr-1">
         <template v-if="live">
-          <section class="rounded-xl border border-slate-200 p-4">
+          <section class="card p-4">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="min-w-0">
                 <p class="truncate font-medium text-slate-900">{{ live.campaign.title }}</p>
@@ -524,7 +525,7 @@ async function saveEdit(): Promise<void> {
               </div>
               <div class="flex items-center gap-3">
                 <div class="text-right">
-                  <p class="text-xl font-semibold text-slate-900">{{ live.totalVotes }}<span class="ml-1 text-xs font-normal text-slate-500">票</span></p>
+                  <p class="page-title">{{ live.totalVotes }}<span class="ml-1 text-xs font-normal text-slate-500">票</span></p>
                   <p class="text-xs text-slate-500">最近投票 {{ live.lastVotedAt ? shortTime(live.lastVotedAt) : '暂无' }}</p>
                 </div>
                 <el-button size="small" :loading="liveLoading" @click="loadLive">刷新</el-button>
@@ -533,7 +534,7 @@ async function saveEdit(): Promise<void> {
             <p class="mt-2 text-xs text-slate-500">前台只展示聚合结果；投票人明细仅后台可见。打开期间每 15 秒自动刷新一次。</p>
           </section>
 
-          <section class="rounded-xl border border-slate-200 p-4">
+          <section class="card p-4">
             <h4 class="mb-3 text-sm font-semibold text-slate-900">方案票数</h4>
             <div class="space-y-3">
               <div v-for="o in live.options" :key="o.optionId">
@@ -548,14 +549,14 @@ async function saveEdit(): Promise<void> {
                   <span class="shrink-0 text-slate-500">{{ o.voteCount }} 票 · {{ o.ratio == null ? '—' : `${(o.ratio * 100).toFixed(1)}%` }}</span>
                 </div>
                 <div class="h-2 overflow-hidden rounded-full bg-slate-100">
-                  <div class="h-full rounded-full bg-blue-500" :style="{ width: `${(o.ratio ?? 0) * 100}%` }"></div>
+                  <div class="h-full rounded-full bg-[var(--info)]" :style="{ width: `${(o.ratio ?? 0) * 100}%` }"></div>
                 </div>
               </div>
               <p v-if="!live.options.length" class="text-xs text-slate-500">还没有方案</p>
             </div>
           </section>
 
-          <section class="rounded-xl border border-slate-200 p-4">
+          <section class="card p-4">
             <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
               <h4 class="text-sm font-semibold text-slate-900">
                 投票人明细（{{ voterKeyword ? `${visibleVoters.length}/${live.voters.length}` : live.voters.length }}）

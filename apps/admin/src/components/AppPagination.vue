@@ -44,8 +44,8 @@ function onSizeChange(size: number): void {
 
 <template>
   <div
-    v-if="!(hideOnSinglePage && total <= pageSize)"
-    class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-1 pt-3"
+    v-if="total > 0 && !(hideOnSinglePage && total <= pageSize)"
+    class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line px-1 pt-3"
   >
     <span class="text-xs text-slate-500">{{ summary }}</span>
     <el-pagination
@@ -54,7 +54,7 @@ function onSizeChange(size: number): void {
       :total="props.total"
       :page-sizes="props.pageSizes"
       background
-      layout="total, sizes, prev, pager, next, jumper"
+      layout="sizes, prev, pager, next, jumper"
       small
       @current-change="onCurrentChange"
       @size-change="onSizeChange"

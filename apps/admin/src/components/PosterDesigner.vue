@@ -1231,7 +1231,7 @@ const stageStyle = computed(() => ({
 /** 网格背景（按当前缩放换算成屏幕像素，保证放大后格子也跟着变大） */
 const gridStyle = computed(() => {
   const cell = 60 * scale.value;
-  const line = lightCanvas.value ? 'rgba(15,23,42,0.14)' : 'rgba(255,255,255,0.14)';
+  const line = lightCanvas.value ? 'rgba(15,23,42,0.14)' : 'color-mix(in srgb, var(--surface) 0.14, transparent)';
   return {
     backgroundSize: `${cell}px ${cell}px`,
     backgroundImage: `linear-gradient(to right, ${line} 1px, transparent 1px), linear-gradient(to bottom, ${line} 1px, transparent 1px)`,

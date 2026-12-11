@@ -722,191 +722,490 @@ async function saveQr(): Promise<void> {
     qrSaving.value = false;
   }
 }
+
+import PageHeader from '../components/ui/PageHeader.vue';
+import EmptyState from '../components/ui/EmptyState.vue';
+import Icon from '../components/ui/Icon.vue';
+import RowActions from './events/RowActions.vue';
+
+/* ---------------- 版面（列表 / 联系表）与筛选辅助 ---------------- */
+type ViewMode = 'list' | 'grid';
+const VIEW_KEY = 'photo-admin:events-view';
+const viewMode = ref<ViewMode>(localStorage.getItem(VIEW_KEY) === 'grid' ? 'grid' : 'list');
+
+/** 记住上次用的版面：排海报的运营常用联系表，管排期的常用列表 */
+function setView(v: ViewMode): void {
+  viewMode.value = v;
+  try {
+    localStorage.setItem(VIEW_KEY, v);
+  } catch {
+    // 隐私模式下 localStorage 可能抛异常，不影响功能
+  }
+}
+
+const filtersActive = computed(
+  () => !!keyword.value.trim() || !!filterStatus.value || !!filterVisibility.value,
+);
+
+function resetFilters(): void {
+  keyword.value = '';
+  filterStatus.value = '';
+  filterVisibility.value = '';
+  void search();
+}
+
+/**
+ * 本页报名人数：只做当前页汇总，用来提示「这一页大概多满」。
+ * 刻意不跨页统计 —— 列表接口不返回全量，用局部数字冒充大盘会误导运营。
+ */
+const pageTaken = computed(() => list.value.reduce((n, e) => n + (e.capacityUsed || 0), 0));
+
+/** 代拍是不占时段、不限人数的独立项，所有「N 场 / 首场时间」的统计都要把它排除 */
+function regularSessions(e: EventDto): EventDto['sessions'] {
+  return e.sessions.filter((s) => s.kind !== 'PROXY');
+}
+
+function firstStart(e: EventDto): string | null {
+  return regularSessions(e)[0]?.startAt ?? null;
+}
+
+function seatPct(e: EventDto): number {
+  return e.capacity > 0 ? Math.min(100, Math.round((e.capacityUsed / e.capacity) * 100)) : 0;
+}
+
+/** 满员用品牌色，未满用中性灰：颜色只标「需要处理」的那一格 */
+function seatTone(e: EventDto): string {
+  return e.capacity > 0 && e.capacityUsed >= e.capacity ? 'bg-brand' : 'bg-slate-400';
+}
+
+function gateCls(level: 'NONE' | 'VIP' | 'SVIP'): string {
+  if (level === 'SVIP') return 'border-[var(--warn-soft)] bg-gold-soft text-gold';
+  if (level === 'VIP') return 'border-[var(--danger-soft)] bg-brand-50 text-brand-soft';
+  return 'border-line bg-slate-50 text-slate-600';
+}
+
+/**
+ * 行内动作的汇总出口：RowActions 只负责「发出哪个动作」，
+ * 真正的导航/弹窗仍在本页，写操作沿用原来的接口与二次确认。
+ */
+function onRowAction(action: string, e: EventDto): void {
+  if (action === 'seats') openSeats(e);
+  else if (action === 'edit') openEdit(e);
+  else if (action === 'regs') goRegistrations(e);
+  else if (action === 'poster') openPosterDialog(e);
+  else if (action === 'publish') void publishEvent(e);
+  else if (action === 'restore') void restoreEvent(e);
+  else if (action === 'cancel') void cancelEvent(e);
+}
 </script>
 
 <template>
-  <section>
-    <!-- 页头 -->
-    <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <h1 class="text-xl font-semibold text-slate-900">场次管理</h1>
-        <p class="mt-1 text-sm text-slate-500">一场活动可包含多个时段，容量与价格以时段为准；新建先存为草稿，点「发布」后前台可见。</p>
-      </div>
-      <div class="flex items-center gap-2">
-        <el-button @click="openQrDialog">海报二维码</el-button>
-        <el-button type="primary" @click="openCreate">+ 新建场次</el-button>
-      </div>
-    </div>
+  <section class="space-y-3.5">
+    <PageHeader
+      eyebrow="摄影会 · 场次"
+      title="场次管理"
+      description="一场活动可包含多个时段，容量与积分以时段为准；新建先存为草稿，点「发布」后前台才可见。"
+    >
+      <el-button @click="openQrDialog">
+        <Icon name="image" :size="15" class="mr-1.5" />海报二维码
+      </el-button>
+      <el-button type="primary" @click="openCreate">
+        <Icon name="plus" :size="15" class="mr-1.5" />新建场次
+      </el-button>
+    </PageHeader>
 
-    <!-- 筛选 -->
-    <div class="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3">
-      <el-input v-model="keyword" placeholder="搜索标题或场地" clearable class="!w-56" @keyup.enter="search" />
-      <el-select v-model="filterVisibility" placeholder="全部可见性" clearable class="!w-36" @change="search">
-        <el-option label="公开" value="PUBLIC" />
-        <el-option label="VIP" value="VIP" />
-        <el-option label="SVIP" value="SVIP" />
-      </el-select>
-      <el-select v-model="filterStatus" placeholder="全部状态" clearable class="!w-36" @change="search">
-        <el-option v-for="(m, key) in EVENT_STATUS" :key="key" :label="m.label" :value="key" />
-      </el-select>
-      <el-button size="small" @click="search">查询</el-button>
-      <span class="ml-auto text-xs text-slate-500">共 {{ total }} 条 · 第 {{ page }} / {{ pageCount }} 页</span>
-    </div>
+    <div class="overflow-hidden rounded-xl border border-line bg-[var(--surface)] shadow-card">
+      <!-- 工具条：搜索 / 状态 / 可见性 / 版面切换 / 计数，全部压在一条 44px 的横条里 -->
+      <div class="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2.5">
+        <div class="w-full sm:w-[228px]">
+          <el-input v-model="keyword" placeholder="搜索标题或场地" clearable @keyup.enter="search">
+            <template #prefix>
+              <Icon name="search" :size="14" class="text-slate-400" />
+            </template>
+          </el-input>
+        </div>
+        <el-select
+          v-model="filterStatus"
+          placeholder="全部状态"
+          clearable
+          class="!w-[132px]"
+          @change="search"
+        >
+          <el-option v-for="(m, key) in EVENT_STATUS" :key="key" :label="m.label" :value="key" />
+        </el-select>
+        <el-select
+          v-model="filterVisibility"
+          placeholder="全部可见性"
+          clearable
+          class="!w-[132px]"
+          @change="search"
+        >
+          <el-option label="公开" value="PUBLIC" />
+          <el-option label="VIP" value="VIP" />
+          <el-option label="SVIP" value="SVIP" />
+        </el-select>
+        <button
+          v-if="filtersActive"
+          type="button"
+          class="row-act h-7 px-2 text-slate-500"
+          @click="resetFilters"
+        >
+          <Icon name="refresh" :size="13" class="mr-1" />重置筛选
+        </button>
 
-    <!-- 列表 -->
-    <div class="overflow-hidden rounded-xl border border-slate-200 bg-white">
-      <table class="hidden w-full text-left text-sm md:table">
-        <thead class="bg-slate-50 text-xs text-slate-500">
-          <tr>
-            <th class="whitespace-nowrap px-3 py-2.5 font-medium">场次</th>
-            <th class="whitespace-nowrap px-3 py-2.5 font-medium">可见性</th>
-            <th class="whitespace-nowrap px-3 py-2.5 font-medium" title="此刻允许报名的最低等级，可在列表直接改；与可见性独立">报名门槛</th>
-            <th class="whitespace-nowrap px-3 py-2.5 font-medium">时段</th>
-            <th class="whitespace-nowrap px-3 py-2.5 font-medium">容量</th>
-            <th class="whitespace-nowrap px-3 py-2.5 font-medium">标准积分</th>
-            <th class="whitespace-nowrap px-3 py-2.5 font-medium">状态</th>
-            <th class="whitespace-nowrap px-3 py-2.5 text-right font-medium">操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="e in filtered" :key="e.id" class="border-t border-slate-100 hover:bg-slate-50/60">
-            <td class="px-3 py-2.5">
-              <div class="flex items-center gap-2.5">
-                <div class="relative h-11 w-16 shrink-0 overflow-hidden rounded-md bg-slate-100">
-                  <span class="absolute inset-0 flex items-center justify-center text-[11px] text-slate-500">无图</span>
-                  <img v-if="coverOf(e)" :src="coverOf(e)" alt="" class="absolute inset-0 h-full w-full object-cover" @error="hideBroken" />
-                </div>
-                <div class="min-w-0">
-                  <p class="clamp-1 font-medium text-slate-900" :title="e.title">{{ e.title }}</p>
-                  <p class="clamp-1 mt-0.5 text-xs text-slate-500">{{ e.venue }}<span v-if="e.scene"> · {{ e.scene }}</span></p>
-                </div>
-              </div>
-            </td>
-            <td class="px-3 py-2.5">
-              <span class="rounded-full px-2 py-0.5 text-xs" :class="metaOf(VISIBILITY, e.visibility).cls">
-                {{ metaOf(VISIBILITY, e.visibility).label }}
-              </span>
-            </td>
-            <td class="px-3 py-2.5">
-              <select :value="e.registerMinLevel" :disabled="gateSavingId === e.id"
-                class="rounded-lg border px-2 py-1 text-xs outline-none focus:border-blue-500 disabled:opacity-50"
-                :class="e.registerMinLevel === 'SVIP' ? 'border-amber-300 bg-amber-50 text-amber-700' : e.registerMinLevel === 'VIP' ? 'border-rose-200 bg-rose-50 text-rose-600' : 'border-slate-300 bg-white text-slate-600'"
-                @change="setGate(e, ($event.target as HTMLSelectElement).value as 'NONE' | 'VIP' | 'SVIP')">
-                <option value="NONE">所有人</option>
-                <option value="VIP">VIP 及以上</option>
-                <option value="SVIP">仅 SVIP</option>
-              </select>
-            </td>
-            <td class="whitespace-nowrap px-3 py-2.5 text-slate-600">
-              {{ e.sessions.filter((s) => s.kind !== 'PROXY').length }} 场
-              <span v-if="e.allowProxyShoot" class="ml-1 rounded bg-slate-100 px-1 text-[11px] text-slate-600">含代拍</span>
-              <p class="text-xs text-slate-500">{{ shortTime(e.sessions.find((s) => s.kind !== 'PROXY')?.startAt) }}</p>
-            </td>
-            <td class="px-3 py-2.5 text-slate-600">{{ e.capacityUsed }}/{{ e.capacity }}</td>
-            <td class="px-3 py-2.5 font-medium text-slate-900">{{ points(e.feeCent) }}</td>
-            <td class="whitespace-nowrap px-3 py-2.5">
-              <!-- 用 displayStatus 而非 status：status 是手工字段，办完的场次会一直停在「报名中」 -->
-              <span class="rounded-full px-2 py-0.5 text-xs" :class="metaOf(EVENT_STATUS, e.displayStatus).cls">
-                {{ metaOf(EVENT_STATUS, e.displayStatus).label }}
-              </span>
-            </td>
-            <td class="px-3 py-2.5 text-right whitespace-nowrap">
-              <el-button size="small" :type="seatsOpen && expandedId === e.id ? 'primary' : 'default'" @click="openSeats(e)">名额/名单</el-button>
-              <el-button size="small" @click="goRegistrations(e)">报名名单</el-button>
-              <el-button size="small" @click="openEdit(e)">编辑</el-button>
-              <el-button size="small" :loading="exportingId === e.id" @click="openPosterDialog(e)">导出海报</el-button>
-              <el-button v-if="e.status === 'DRAFT'" size="small" type="primary" @click="publishEvent(e)">发布</el-button>
-              <el-button v-if="e.status === 'CANCELLED'" size="small" type="primary" @click="restoreEvent(e)">恢复</el-button>
-              <el-button v-else-if="e.status !== 'DRAFT'" size="small" text type="danger" @click="cancelEvent(e)">取消</el-button>
-            </td>
-          </tr>
-          <tr v-if="!loading && !filtered.length">
-            <td colspan="8" class="px-3 py-14 text-center">
-              <p class="text-sm text-slate-600">还没有场次</p>
-              <p class="mt-1 text-xs text-slate-500">点右上角「+ 新建场次」开始</p>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-
-      <!-- 移动端卡片 -->
-      <div class="divide-y divide-slate-100 md:hidden">
-        <div v-for="e in filtered" :key="e.id" class="flex gap-3 p-3">
-          <div class="relative h-16 w-20 shrink-0 overflow-hidden rounded-lg bg-slate-100">
-            <span class="absolute inset-0 flex items-center justify-center text-[11px] text-slate-500">无图</span>
-            <img v-if="coverOf(e)" :src="coverOf(e)" alt="" class="absolute inset-0 h-full w-full object-cover" @error="hideBroken" />
-          </div>
-          <div class="min-w-0 flex-1">
-            <p class="clamp-1 font-medium text-slate-900">{{ e.title }}</p>
-            <p class="mt-1 text-xs text-slate-500">
-              {{ e.sessions.filter((s) => s.kind !== 'PROXY').length }} 场 · {{ e.capacityUsed }}/{{ e.capacity }} 人
-            </p>
-            <div class="mt-1.5 flex items-center gap-1.5">
-              <span class="rounded-full px-1.5 py-0.5 text-[11px]" :class="metaOf(VISIBILITY, e.visibility).cls">{{ metaOf(VISIBILITY, e.visibility).label }}</span>
-              <span class="rounded-full px-1.5 py-0.5 text-[11px]" :class="metaOf(EVENT_STATUS, e.displayStatus).cls">{{ metaOf(EVENT_STATUS, e.displayStatus).label }}</span>
-              <span class="text-xs font-medium text-slate-900">{{ points(e.feeCent) }}</span>
-            </div>
-            <div class="mt-2 flex items-center gap-2">
-              <span class="shrink-0 text-xs text-slate-500">报名门槛</span>
-              <!-- 刻意保留原生 select：按等级切换边框/底色（SVIP 金 / VIP 玫红 / NONE 中性），
-                   el-select 无法在不深度覆盖样式的前提下保留这套着色语义。 -->
-              <select :value="e.registerMinLevel" :disabled="gateSavingId === e.id"
-                class="min-w-0 flex-1 rounded-lg border px-2 py-1 text-xs outline-none focus:border-blue-500 disabled:opacity-50"
-                :class="e.registerMinLevel === 'SVIP' ? 'border-amber-300 bg-amber-50 text-amber-700' : e.registerMinLevel === 'VIP' ? 'border-rose-200 bg-rose-50 text-rose-600' : 'border-slate-300 bg-white text-slate-600'"
-                @change="setGate(e, ($event.target as HTMLSelectElement).value as 'NONE' | 'VIP' | 'SVIP')">
-                <option value="NONE">所有人（含非会员）</option>
-                <option value="VIP">VIP 及以上</option>
-                <option value="SVIP">仅 SVIP</option>
-              </select>
-            </div>
-            <div class="mt-2 flex flex-wrap gap-2">
-              <el-button size="small" :type="seatsOpen && expandedId === e.id ? 'primary' : 'default'" @click="openSeats(e)">名额/名单</el-button>
-              <el-button size="small" @click="goRegistrations(e)">报名名单</el-button>
-              <el-button size="small" @click="openEdit(e)">编辑</el-button>
-              <el-button size="small" :loading="exportingId === e.id" @click="openPosterDialog(e)">导出海报</el-button>
-              <el-button v-if="e.status === 'DRAFT'" size="small" type="primary" @click="publishEvent(e)">发布</el-button>
-              <el-button v-if="e.status === 'CANCELLED'" size="small" type="primary" @click="restoreEvent(e)">恢复</el-button>
-              <el-button v-else-if="e.status !== 'DRAFT'" size="small" text type="danger" @click="cancelEvent(e)">取消</el-button>
-            </div>
+        <div class="ml-auto flex items-center gap-3">
+          <span class="hidden text-[11.5px] text-slate-500 sm:inline">
+            共 <b class="tnum font-medium text-ink">{{ total }}</b> 场
+            <template v-if="list.length">
+              <span class="mx-1 text-slate-300">·</span>本页报名
+              <b class="tnum font-medium text-ink">{{ pageTaken }}</b> 人
+            </template>
+          </span>
+          <div class="seg" role="group" aria-label="版面切换">
+            <button
+              type="button"
+              class="seg-btn"
+              :class="viewMode === 'list' ? 'is-on' : ''"
+              aria-label="列表视图"
+              title="列表视图"
+              @click="setView('list')"
+            >
+              <Icon name="rows" :size="14" />
+            </button>
+            <button
+              type="button"
+              class="seg-btn"
+              :class="viewMode === 'grid' ? 'is-on' : ''"
+              aria-label="联系表视图"
+              title="联系表视图"
+              @click="setView('grid')"
+            >
+              <Icon name="grid" :size="14" />
+            </button>
           </div>
         </div>
-        <div v-if="!loading && !filtered.length" class="px-3 py-12 text-center text-sm text-slate-500">还没有场次</div>
       </div>
 
-      <AppPagination
-        :page="page"
-        :page-size="pageSize"
-        :total="total"
-        :hide-on-single-page="true"
-        :summary="`共 ${total} 条`"
-        @change="(p) => goPageTo(p)"
-        @size-change="(s) => changePageSize(s)"
-      />
+      <!-- 列表视图（桌面）-->
+      <div v-if="viewMode === 'list'" class="hidden overflow-x-auto md:block">
+        <table class="w-full min-w-[880px] border-collapse text-left">
+          <thead>
+            <tr class="border-b border-line bg-[var(--surface-2)] text-[11.5px] text-slate-500">
+              <th class="px-4 py-2 font-medium">场次</th>
+              <th class="w-[104px] px-3 py-2 font-medium">时间</th>
+              <th class="w-[118px] px-3 py-2 font-medium">容量</th>
+              <th
+                class="w-[104px] px-3 py-2 font-medium"
+                title="此刻允许报名的成员等级，可在列表直接改；与「可见性」独立"
+              >
+                报名门槛
+              </th>
+              <th class="w-[80px] px-3 py-2 text-right font-medium">标准积分</th>
+              <th class="w-[84px] px-3 py-2 font-medium">状态</th>
+              <th class="w-[168px] px-4 py-2 text-right font-medium">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="e in filtered"
+              :key="e.id"
+              class="group border-b border-line/70 transition-colors last:border-0 hover:bg-[var(--surface-2)]"
+            >
+              <td class="px-4 py-2.5">
+                <div class="flex items-center gap-3">
+                  <div
+                    class="relative h-11 w-11 shrink-0 overflow-hidden rounded-[10px] bg-slate-100 ring-1 ring-line"
+                  >
+                    <span
+                      class="absolute inset-0 grid place-items-center text-[10px] text-slate-400"
+                    >
+                      无图
+                    </span>
+                    <img
+                      v-if="coverOf(e)"
+                      :src="coverOf(e)"
+                      alt=""
+                      class="relative h-full w-full object-cover"
+                      @error="hideBroken"
+                    />
+                  </div>
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5">
+                      <p class="clamp-1 text-[13px] font-medium text-ink" :title="e.title">
+                        {{ e.title }}
+                      </p>
+                      <span
+                        v-if="e.visibility !== 'PUBLIC'"
+                        class="chip"
+                        :class="metaOf(VISIBILITY, e.visibility).cls"
+                      >
+                        {{ metaOf(VISIBILITY, e.visibility).label }}
+                      </span>
+                    </div>
+                    <p class="clamp-1 mt-0.5 text-[11.5px] text-slate-500">
+                      {{ e.venue }}<span v-if="e.scene"> · {{ e.scene }}</span>
+                    </p>
+                  </div>
+                </div>
+              </td>
+
+              <td class="whitespace-nowrap px-3 py-2.5">
+                <p class="tnum text-[12.5px] text-slate-700">{{ regularSessions(e).length }} 场</p>
+                <p class="mt-0.5 flex items-center gap-1 text-[11px] text-slate-500">
+                  <span class="tnum">{{ shortTime(firstStart(e)) }}</span>
+                  <span
+                    v-if="e.allowProxyShoot"
+                    class="rounded bg-slate-100 px-1 py-px text-[10px] text-slate-600"
+                  >
+                    含代拍
+                  </span>
+                </p>
+              </td>
+
+              <td class="whitespace-nowrap px-3 py-2.5">
+                <div class="flex items-center gap-2">
+                  <span class="tnum text-[12.5px]">
+                    <b class="font-medium text-ink">{{ e.capacityUsed }}</b>
+                    <span class="text-slate-400">/{{ e.capacity }}</span>
+                  </span>
+                  <span class="h-1 w-12 overflow-hidden rounded-full bg-slate-200">
+                    <span
+                      class="block h-full rounded-full"
+                      :class="seatTone(e)"
+                      :style="{ width: `${seatPct(e)}%` }"
+                    ></span>
+                  </span>
+                </div>
+              </td>
+
+              <td class="whitespace-nowrap px-3 py-2.5">
+                <select
+                  :value="e.registerMinLevel"
+                  :disabled="gateSavingId === e.id"
+                  aria-label="报名门槛"
+                  class="h-6 w-[92px] cursor-pointer rounded-full border px-1.5 text-[11px] font-medium outline-none transition focus:ring-2 focus:ring-brand/25 disabled:opacity-50"
+                  :class="gateCls(e.registerMinLevel)"
+                  @change="setGate(e, ($event.target as HTMLSelectElement).value as 'NONE' | 'VIP' | 'SVIP')"
+                >
+                  <option value="NONE">所有人</option>
+                  <option value="VIP">VIP 及以上</option>
+                  <option value="SVIP">仅 SVIP</option>
+                </select>
+              </td>
+
+              <td class="whitespace-nowrap px-3 py-2.5 text-right">
+                <span class="tnum text-[12.5px] font-medium text-ink">{{ points(e.feeCent) }}</span>
+              </td>
+
+              <td class="whitespace-nowrap px-3 py-2.5">
+                <!-- 用 displayStatus 而非 status：status 是手工字段，办完的场次会一直停在「报名中」 -->
+                <span class="chip" :class="metaOf(EVENT_STATUS, e.displayStatus).cls">
+                  {{ metaOf(EVENT_STATUS, e.displayStatus).label }}
+                </span>
+              </td>
+
+              <td class="px-4 py-2.5">
+                <RowActions
+                  :status="e.status"
+                  :active="seatsOpen && expandedId === e.id"
+                  @action="(a) => onRowAction(a, e)"
+                />
+              </td>
+            </tr>
+
+            <tr v-if="loading">
+              <td colspan="7" class="px-4 py-12 text-center text-[12px] text-slate-400">加载中…</td>
+            </tr>
+            <tr v-else-if="!filtered.length">
+              <td colspan="7" class="p-0">
+                <EmptyState
+                  icon="calendar"
+                  :title="filtersActive ? '没有符合条件的场次' : '还没有场次'"
+                  :description="
+                    filtersActive
+                      ? '换个关键词或清掉筛选条件再看看。'
+                      : '新建场次后，这里会按封面对齐成一张场次表。'
+                  "
+                >
+                  <el-button v-if="filtersActive" @click="resetFilters">清空筛选</el-button>
+                  <el-button v-else type="primary" @click="openCreate">新建场次</el-button>
+                </EmptyState>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- 列表视图（移动端：横向表格在手机上不可读，改成一列紧凑行）-->
+      <div v-if="viewMode === 'list'" class="divide-y divide-line md:hidden">
+        <div v-for="e in filtered" :key="e.id" class="px-3 py-3">
+          <div class="flex gap-3">
+            <div
+              class="relative h-14 w-14 shrink-0 overflow-hidden rounded-[10px] bg-slate-100 ring-1 ring-line"
+            >
+              <span class="absolute inset-0 grid place-items-center text-[10px] text-slate-400">无图</span>
+              <img
+                v-if="coverOf(e)"
+                :src="coverOf(e)"
+                alt=""
+                class="relative h-full w-full object-cover"
+                @error="hideBroken"
+              />
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1.5">
+                <p class="clamp-1 text-[13px] font-medium text-ink">{{ e.title }}</p>
+                <span class="chip shrink-0" :class="metaOf(EVENT_STATUS, e.displayStatus).cls">
+                  {{ metaOf(EVENT_STATUS, e.displayStatus).label }}
+                </span>
+              </div>
+              <p class="mt-0.5 text-[11.5px] text-slate-500">
+                <span class="tnum">{{ shortTime(firstStart(e)) }}</span> ·
+                {{ regularSessions(e).length }} 场 ·
+                <span class="tnum">{{ e.capacityUsed }}/{{ e.capacity }}</span> 人
+              </p>
+              <div class="mt-1.5 flex items-center justify-between gap-2">
+                <span class="tnum text-[12px] font-medium text-ink">{{ points(e.feeCent) }}</span>
+                <select
+                  :value="e.registerMinLevel"
+                  :disabled="gateSavingId === e.id"
+                  aria-label="报名门槛"
+                  class="h-6 w-[92px] cursor-pointer rounded-full border px-1.5 text-[11px] font-medium outline-none disabled:opacity-50"
+                  :class="gateCls(e.registerMinLevel)"
+                  @change="setGate(e, ($event.target as HTMLSelectElement).value as 'NONE' | 'VIP' | 'SVIP')"
+                >
+                  <option value="NONE">所有人</option>
+                  <option value="VIP">VIP 及以上</option>
+                  <option value="SVIP">仅 SVIP</option>
+                </select>
+              </div>
+            </div>
+          </div>
+          <div class="mt-2">
+            <RowActions :status="e.status" compact @action="(a) => onRowAction(a, e)" />
+          </div>
+        </div>
+        <EmptyState
+          v-if="!loading && !filtered.length"
+          icon="calendar"
+          title="还没有场次"
+          description="新建场次后，这里会列出每一场的封面、时段与报名情况。"
+        >
+          <el-button type="primary" @click="openCreate">新建场次</el-button>
+        </EmptyState>
+      </div>
+
+      <!-- 联系表视图：按封面排成相册，适合挑图/排海报的场合 -->
+      <div v-else class="p-3">
+        <div class="grid grid-cols-2 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+          <article
+            v-for="e in filtered"
+            :key="e.id"
+            class="group overflow-hidden rounded-xl border border-line bg-[var(--surface)] transition-shadow hover:shadow-card"
+          >
+            <div class="relative aspect-[4/3] overflow-hidden bg-[var(--surface-3)]">
+              <span class="absolute inset-0 grid place-content-center place-items-center gap-1 text-[11px] text-slate-400">
+                <Icon name="image" :size="18" class="text-slate-300" />
+                <span>无封面</span>
+              </span>
+              <img
+                v-if="coverOf(e)"
+                :src="coverOf(e)"
+                alt=""
+                class="relative h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                @error="hideBroken"
+              />
+              <span class="absolute left-2.5 top-2.5">
+                <span class="chip" :class="metaOf(EVENT_STATUS, e.displayStatus).cls">
+                  {{ metaOf(EVENT_STATUS, e.displayStatus).label }}
+                </span>
+              </span>
+              <span
+                v-if="e.visibility !== 'PUBLIC'"
+                class="absolute right-2.5 top-2.5 rounded-full bg-black/45 px-2 py-0.5 text-[10.5px] font-medium text-white backdrop-blur"
+              >
+                {{ metaOf(VISIBILITY, e.visibility).label }}
+              </span>
+              <span
+                class="absolute bottom-2.5 right-2.5 rounded-full bg-ink/80 px-2 py-0.5 text-[10.5px] font-medium text-white backdrop-blur tnum"
+              >
+                {{ e.capacityUsed }}/{{ e.capacity }} 人
+              </span>
+              <span class="absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-black/30 to-transparent"></span>
+            </div>
+            <div class="p-3">
+              <p class="clamp-1 text-[13px] font-medium text-ink" :title="e.title">{{ e.title }}</p>
+              <p class="mt-1 flex items-center gap-1.5 text-[11.5px] text-slate-500">
+                <span class="tnum">{{ shortTime(firstStart(e)) }}</span>
+                <span class="text-slate-300">·</span>
+                <span class="truncate">{{ e.venue }}</span>
+              </p>
+              <div class="mt-2 flex items-center justify-between">
+                <span class="tnum text-[12px] font-medium text-ink">{{ points(e.feeCent) }}</span>
+                <RowActions
+                  :status="e.status"
+                  compact
+                  @action="(a) => onRowAction(a, e)"
+                />
+              </div>
+            </div>
+          </article>
+        </div>
+        <EmptyState
+          v-if="!loading && !filtered.length"
+          icon="camera"
+          :title="filtersActive ? '没有符合条件的场次' : '还没有场次'"
+          :description="
+            filtersActive ? '换个关键词或清掉筛选条件再看看。' : '新建场次后，封面会在这里排成一张联系表。'
+          "
+        >
+          <el-button v-if="filtersActive" @click="resetFilters">清空筛选</el-button>
+          <el-button v-else type="primary" @click="openCreate">新建场次</el-button>
+        </EmptyState>
+      </div>
+
+      <div class="border-t border-line px-4 py-2.5">
+        <AppPagination
+          :page="page"
+          :page-size="pageSize"
+          :total="total"
+          :hide-on-single-page="true"
+          :summary="`共 ${total} 场`"
+          @change="(p) => goPageTo(p)"
+          @size-change="(s) => changePageSize(s)"
+        />
+      </div>
     </div>
 
     <!-- 海报版式选择：一次导出选定样式；双模特场次默认「双人」 -->
     <el-dialog v-model="posterDialogOpen" title="导出海报" width="min(560px, 94vw)" top="8vh">
-      <p class="mb-3 text-xs text-slate-500">
+      <p class="mb-3 text-[11.5px] leading-5 text-slate-500">
         选择尺寸与版式后立即下载 PNG，可重复导出多套对比。横版会用另一套横向排版，不是把竖版压扁。
       </p>
 
       <!-- 尺寸：竖版三档共用同一份版式，只改画布比例；横版换横向版式 -->
       <div class="mb-4">
-        <p class="mb-1.5 text-xs font-medium text-slate-600">尺寸 / 横竖版</p>
+        <p class="mb-1.5 text-[11.5px] font-medium text-slate-600">尺寸 / 横竖版</p>
         <div class="grid grid-cols-2 gap-2">
-          <button v-for="sz in POSTER_SIZES" :key="sz.key" type="button"
+          <button
+            v-for="sz in POSTER_SIZES"
+            :key="sz.key"
+            type="button"
             class="rounded-lg border px-2.5 py-2 text-left transition"
-            :class="posterSize === sz.key
-              ? 'border-blue-500 bg-blue-50 ring-2 ring-blue-500/15'
-              : 'border-slate-200 hover:border-slate-300'"
-            @click="posterSize = sz.key">
-            <span class="block text-xs font-medium text-slate-900">{{ sz.label }}</span>
+            :class="
+              posterSize === sz.key
+                ? 'border-brand bg-brand-50 ring-2 ring-brand/15'
+                : 'border-line hover:border-slate-300'
+            "
+            @click="posterSize = sz.key"
+          >
+            <span class="block text-[12px] font-medium text-ink">{{ sz.label }}</span>
             <span class="mt-0.5 block text-[11px] leading-4 text-slate-500">{{ sz.hint }}</span>
           </button>
         </div>
       </div>
 
-      <p class="mb-1.5 text-xs font-medium text-slate-600">版式</p>
+      <p class="mb-1.5 text-[11.5px] font-medium text-slate-600">版式</p>
       <el-alert
         v-if="savedLayout"
         type="success"
@@ -916,24 +1215,34 @@ async function saveQr(): Promise<void> {
         title="已保存自定义版式"
       >
         <template #default>
-          <span class="text-xs">
+          <span class="text-[11.5px]">
             导出将使用你在设计器里排好的版式，下面的预设仅在取消自定义后生效。
           </span>
         </template>
       </el-alert>
       <div class="space-y-2">
-        <button v-for="st in POSTER_STYLES" :key="st" type="button"
-          class="w-full rounded-xl border px-3 py-3 text-left transition"
-          :class="posterStyle === st
-            ? 'border-blue-500 bg-blue-50 ring-2 ring-blue-500/15'
-            : 'border-slate-200 hover:border-slate-300'"
-          @click="posterStyle = st">
+        <button
+          v-for="st in POSTER_STYLES"
+          :key="st"
+          type="button"
+          class="w-full rounded-xl border px-3 py-2.5 text-left transition"
+          :class="
+            posterStyle === st
+              ? 'border-brand bg-brand-50 ring-2 ring-brand/15'
+              : 'border-line hover:border-slate-300'
+          "
+          @click="posterStyle = st"
+        >
           <span class="flex items-center justify-between">
-            <span class="text-sm font-medium text-slate-900">{{ POSTER_STYLE_META[st].label }}</span>
-            <span v-if="st === 'duo' && (posterTarget?.models?.length ?? 0) > 1"
-              class="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] text-amber-700">推荐</span>
+            <span class="text-[13px] font-medium text-ink">{{ POSTER_STYLE_META[st].label }}</span>
+            <span
+              v-if="st === 'duo' && (posterTarget?.models?.length ?? 0) > 1"
+              class="rounded-full bg-gold-soft px-2 py-0.5 text-[10.5px] text-gold"
+            >
+              推荐
+            </span>
           </span>
-          <span class="mt-0.5 block text-xs text-slate-500">{{ POSTER_STYLE_META[st].hint }}</span>
+          <span class="mt-0.5 block text-[11.5px] text-slate-500">{{ POSTER_STYLE_META[st].hint }}</span>
         </button>
       </div>
 
@@ -941,8 +1250,8 @@ async function saveQr(): Promise<void> {
       <div class="mt-4 rounded-xl border border-dashed border-slate-300 p-3">
         <div class="flex items-start justify-between gap-3">
           <div class="min-w-0">
-            <p class="text-sm font-medium text-slate-800">自己排版</p>
-            <p class="mt-0.5 text-xs leading-5 text-slate-500">
+            <p class="text-[13px] font-medium text-ink">自己排版</p>
+            <p class="mt-0.5 text-[11.5px] leading-5 text-slate-500">
               打开设计器拖拽区块、改文案与图片，保存后所有场次都按这个版式导出。
             </p>
           </div>
@@ -959,53 +1268,65 @@ async function saveQr(): Promise<void> {
     </el-dialog>
 
     <!-- 时段名额 / 名单弹窗（点F）：哪个时段已满、还差几人、报了谁，一眼可见，且不挤占列表版面 -->
-    <el-dialog v-model="seatsOpen" :title="seatsTitle" width="min(820px, 94vw)" top="6vh" @closed="expandedId = null">
+    <el-dialog
+      v-model="seatsOpen"
+      :title="seatsTitle"
+      width="min(820px, 94vw)"
+      top="6vh"
+      @closed="expandedId = null"
+    >
       <div class="max-h-[70vh] overflow-y-auto pr-1">
         <template v-if="expandedEvent">
-          <div v-if="regsLoadingId === expandedEvent.id" class="py-6 text-center text-xs text-slate-500">加载报名中…</div>
+          <div v-if="regsLoadingId === expandedEvent.id" class="py-6 text-center text-[12px] text-slate-500">
+            加载报名中…
+          </div>
           <div v-else class="grid gap-3 lg:grid-cols-2">
-            <div v-for="s in expandedEvent.sessions" :key="s.id" class="rounded-lg border border-slate-200 p-3">
+            <div v-for="s in expandedEvent.sessions" :key="s.id" class="rounded-xl border border-line p-3">
               <div class="flex items-center justify-between gap-2">
-                <p class="text-sm font-medium text-slate-800">
+                <p class="text-[13px] font-medium text-ink">
                   {{ s.label }}
                   <!-- 代拍不限人数，也没有时间点，不显示余量与进度条 -->
-                  <span v-if="s.kind !== 'PROXY'" class="ml-1 text-xs font-normal text-slate-500">{{ shortTime(s.startAt) }}</span>
+                  <span
+                    v-if="s.kind !== 'PROXY'"
+                    class="ml-1 text-[11.5px] font-normal text-slate-500 tnum"
+                  >
+                    {{ shortTime(s.startAt) }}
+                  </span>
                 </p>
-                <span
-                  v-if="s.kind === 'PROXY'"
-                  class="whitespace-nowrap rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700"
-                >
-                  不限人数
-                </span>
+                <span v-if="s.kind === 'PROXY'" class="chip chip-ok">不限人数</span>
                 <span
                   v-else
-                  class="whitespace-nowrap rounded-full px-2 py-0.5 text-xs"
-                  :class="s.capacityUsed >= s.capacity ? 'bg-rose-50 text-rose-600' : 'bg-emerald-50 text-emerald-700'"
+                  class="chip"
+                  :class="s.capacityUsed >= s.capacity ? 'chip-danger' : 'chip-ok'"
                 >
                   {{ s.capacityUsed >= s.capacity ? '已满' : `余 ${s.capacity - s.capacityUsed}` }}
                 </span>
               </div>
               <template v-if="s.kind !== 'PROXY'">
-                <div class="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100">
+                <div class="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-200/70">
                   <div
                     class="h-full rounded-full"
-                    :class="s.capacityUsed >= s.capacity ? 'bg-rose-500' : 'bg-blue-500'"
+                    :class="s.capacityUsed >= s.capacity ? 'bg-[var(--accent-solid)]' : 'bg-[var(--solid)]'"
                     :style="{ width: `${sessionPct(s)}%` }"
                   ></div>
                 </div>
-                <p class="mt-1 text-xs text-slate-500">{{ s.capacityUsed }}/{{ s.capacity }} 人</p>
+                <p class="mt-1 text-[11.5px] text-slate-500 tnum">
+                  {{ s.capacityUsed }}/{{ s.capacity }} 人
+                </p>
               </template>
-              <p v-else class="mt-1 text-xs text-slate-500">已约 {{ s.capacityUsed }} 单</p>
+              <p v-else class="mt-1 text-[11.5px] text-slate-500">已约 {{ s.capacityUsed }} 单</p>
               <div class="mt-2 flex flex-wrap gap-1.5">
                 <span
                   v-for="r in regsOf(expandedEvent, s)"
                   :key="r.id"
-                  class="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600"
+                  class="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600"
                   :title="`${metaOf(REGISTRATION_STATUS, r.status).label} · ${shortTime(r.createdAt)}`"
                 >
                   {{ personLabel(r.userNickname, r.userWechatId, r.userId, { withWechat: false }) }}
                 </span>
-                <span v-if="!regsOf(expandedEvent, s).length" class="text-xs text-slate-500">暂无报名</span>
+                <span v-if="!regsOf(expandedEvent, s).length" class="text-[11.5px] text-slate-400">
+                  暂无报名
+                </span>
               </div>
               <div class="mt-2 text-right">
                 <el-button size="small" @click="goSessionRegistrations(expandedEvent, s)">查看名单</el-button>
@@ -1022,306 +1343,515 @@ async function saveQr(): Promise<void> {
     </el-dialog>
 
     <!-- 新增 / 编辑弹窗 -->
-    <el-dialog v-model="dialogOpen" :title="dialogTitle" width="min(800px, 94vw)" top="6vh" destroy-on-close>
-      <div class="max-h-[68vh] space-y-4 overflow-y-auto pr-1">
-        <p v-if="formError" class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+    <el-dialog v-model="dialogOpen" :title="dialogTitle" width="min(820px, 94vw)" top="5vh" destroy-on-close>
+      <div class="-mt-1 max-h-[70vh] space-y-3 overflow-y-auto pr-1">
+        <p
+          v-if="formError"
+          class="rounded-lg border border-[var(--danger-soft)] bg-[var(--danger-soft)] px-3 py-2 text-[12px] text-[var(--danger)]"
+        >
           {{ formError }}
         </p>
+
         <!-- 基本信息 -->
-        <section class="rounded-xl border border-slate-200 p-4">
-          <h4 class="mb-3 text-sm font-semibold text-slate-900">基本信息</h4>
-          <el-form label-width="96px" label-position="left">
-            <el-form-item label="从场景库">
-              <div class="w-full">
-                <el-select v-model="form.sceneId" placeholder="暂不选择 / 手动填写"
-                  clearable filterable class="!w-full" @change="onSceneChange">
-                  <el-option-group v-for="g in sceneGroups" :key="g.venue" :label="g.venue">
-                    <el-option v-for="s in g.scenes" :key="s.id" :label="s.name" :value="s.id" />
-                  </el-option-group>
-                </el-select>
-                <span class="mt-1 block text-xs text-slate-500">按场地分组，选择后自动填入场地名、场景名与场地照片，仍可手动修改；场景库在「场景管理」里维护。</span>
-                <span v-if="selectedScene?.address" class="mt-1 block text-xs text-slate-500">场地地址：{{ selectedScene.address }}</span>
+        <section class="fsec">
+          <div class="fsec-h">
+            <span class="fsec-n">01</span>
+            <h4 class="fsec-t">基本信息</h4>
+            <p class="fsec-d">标题与场地会出现在前台列表与海报上</p>
+          </div>
+          <div class="fsec-b">
+            <el-form label-width="84px" label-position="left">
+              <el-form-item label="从场景库">
+                <div class="w-full">
+                  <el-select
+                    v-model="form.sceneId"
+                    placeholder="暂不选择 / 手动填写"
+                    clearable
+                    filterable
+                    class="!w-full"
+                    @change="onSceneChange"
+                  >
+                    <el-option-group v-for="g in sceneGroups" :key="g.venue" :label="g.venue">
+                      <el-option v-for="s in g.scenes" :key="s.id" :label="s.name" :value="s.id" />
+                    </el-option-group>
+                  </el-select>
+                  <span class="mt-1 block text-[11px] leading-4 text-slate-500">
+                    按场地分组，选择后自动填入场地名、场景名与场地照片，仍可手动修改；场景库在「场景管理」里维护。
+                  </span>
+                  <span v-if="selectedScene?.address" class="mt-1 block text-[11px] text-slate-500">
+                    场地地址：{{ selectedScene.address }}
+                  </span>
+                </div>
+              </el-form-item>
+
+              <div class="grid gap-x-4 sm:grid-cols-2">
+                <el-form-item label="场次标题" required>
+                  <el-input v-model="form.title" placeholder="例：猫爪社摄影会·犬了个牙" clearable />
+                </el-form-item>
+                <el-form-item label="副标题">
+                  <el-input v-model="form.subtitle" placeholder="例：仪玄OL" clearable />
+                </el-form-item>
+                <el-form-item label="场地" required>
+                  <el-input v-model="form.venue" placeholder="例：咕咕摄影棚" clearable />
+                </el-form-item>
+                <el-form-item label="场景">
+                  <el-input v-model="form.scene" placeholder="例：办公室景" clearable />
+                </el-form-item>
               </div>
-            </el-form-item>
-            <el-form-item label="场次标题" required>
-              <el-input v-model="form.title" placeholder="例：猫爪社摄影会·犬了个牙" clearable />
-            </el-form-item>
-            <el-form-item label="副标题">
-              <el-input v-model="form.subtitle" placeholder="例：仪玄OL" clearable />
-            </el-form-item>
-            <el-form-item label="场地" required>
-              <el-input v-model="form.venue" placeholder="例：咕咕摄影棚" clearable />
-            </el-form-item>
-            <el-form-item label="场景">
-              <el-input v-model="form.scene" placeholder="例：办公室景" clearable />
-            </el-form-item>
-            <el-form-item label="模特">
-              <div class="w-full">
-                <!-- 多模特：第一位即主模特，海报主图与模特照片库仍以它为准 -->
-                <el-select v-model="form.modelIds" multiple collapse-tags collapse-tags-tooltip
-                  placeholder="暂不指定（可多选，第一位为主模特）" clearable filterable
-                  class="!w-full" @change="onModelsChange">
-                  <el-option v-for="m in modelOptions" :key="m.id" :label="m.stageName" :value="m.id" />
-                </el-select>
-                <span class="mt-1 block text-xs text-slate-500">
-                  双模特场次请选 2 位；第一位是主模特，下方「模特照片」默认取自 TA 的照片库。
-                </span>
-              </div>
-            </el-form-item>
-            <el-form-item label="人数比">
-              <el-input v-model="form.ratioLabel" placeholder="例：4V1" clearable />
-            </el-form-item>
-          </el-form>
+
+              <el-form-item label="模特">
+                <div class="w-full">
+                  <!-- 多模特：第一位即主模特，海报主图与模特照片库仍以它为准 -->
+                  <el-select
+                    v-model="form.modelIds"
+                    multiple
+                    collapse-tags
+                    collapse-tags-tooltip
+                    placeholder="暂不指定（可多选，第一位为主模特）"
+                    clearable
+                    filterable
+                    class="!w-full"
+                    @change="onModelsChange"
+                  >
+                    <el-option v-for="m in modelOptions" :key="m.id" :label="m.stageName" :value="m.id" />
+                  </el-select>
+                  <span class="mt-1 block text-[11px] leading-4 text-slate-500">
+                    双模特场次请选 2 位；第一位是主模特，下方「模特照片」默认取自 TA 的照片库。
+                  </span>
+                </div>
+              </el-form-item>
+              <el-form-item label="人数比">
+                <el-input v-model="form.ratioLabel" placeholder="例：4V1" clearable class="!w-40" />
+              </el-form-item>
+            </el-form>
+          </div>
         </section>
 
         <!-- 报名时间 -->
-        <section class="rounded-xl border border-slate-200 p-4">
-          <h4 class="mb-3 text-sm font-semibold text-slate-900">报名时间</h4>
-          <el-form label-width="96px" label-position="left">
-            <el-form-item label="报名开始" required>
-              <el-date-picker v-model="form.openAt" type="datetime" placeholder="选择报名开始"
-                format="YYYY-MM-DD HH:mm" value-format="YYYY-MM-DDTHH:mm:ss" class="!w-full" />
-            </el-form-item>
-            <el-form-item label="报名截止" required>
-              <el-date-picker v-model="form.closeAt" type="datetime" placeholder="选择报名截止"
-                format="YYYY-MM-DD HH:mm" value-format="YYYY-MM-DDTHH:mm:ss" class="!w-full" />
-            </el-form-item>
-          </el-form>
+        <section class="fsec">
+          <div class="fsec-h">
+            <span class="fsec-n">02</span>
+            <h4 class="fsec-t">报名时间</h4>
+            <p class="fsec-d">窗口外前台不显示报名入口</p>
+          </div>
+          <div class="fsec-b">
+            <el-form label-width="84px" label-position="left">
+              <div class="grid gap-x-4 sm:grid-cols-2">
+                <el-form-item label="报名开始" required>
+                  <el-date-picker
+                    v-model="form.openAt"
+                    type="datetime"
+                    placeholder="选择报名开始"
+                    format="YYYY-MM-DD HH:mm"
+                    value-format="YYYY-MM-DDTHH:mm:ss"
+                    class="!w-full"
+                  />
+                </el-form-item>
+                <el-form-item label="报名截止" required>
+                  <el-date-picker
+                    v-model="form.closeAt"
+                    type="datetime"
+                    placeholder="选择报名截止"
+                    format="YYYY-MM-DD HH:mm"
+                    value-format="YYYY-MM-DDTHH:mm:ss"
+                    class="!w-full"
+                  />
+                </el-form-item>
+              </div>
+            </el-form>
+          </div>
         </section>
 
         <!-- 可见性与价格 -->
-        <section class="rounded-xl border border-slate-200 p-4">
-          <h4 class="mb-3 text-sm font-semibold text-slate-900">可见性与价格</h4>
-          <el-form label-width="96px" label-position="left">
-            <el-form-item label="可见性">
-              <el-select v-model="form.visibility" class="!w-40">
-                <el-option label="公开" value="PUBLIC" />
-                <el-option label="仅 VIP" value="VIP" />
-                <el-option label="仅 SVIP" value="SVIP" />
-              </el-select>
-            </el-form-item>
-            <div class="grid gap-3 sm:grid-cols-3">
-              <el-form-item label="标准积分">
-                <el-input-number v-model="form.publicYuan" :min="0" :step="1"
-                  controls-position="right" class="!w-32" />
-                <span class="ml-1 text-xs text-slate-500">积分</span>
-              </el-form-item>
-              <el-form-item label="VIP 积分">
-                <el-input-number v-model="form.vipYuan" :min="0" :step="1"
-                  controls-position="right" class="!w-32" />
-                <span class="ml-1 text-xs text-slate-500">积分</span>
-              </el-form-item>
-              <el-form-item label="SVIP 积分">
-                <el-input-number v-model="form.svipYuan" :min="0" :step="1"
-                  controls-position="right" class="!w-32" />
-                <span class="ml-1 text-xs text-slate-500">积分</span>
-              </el-form-item>
-            </div>
-            <el-form-item label="可报名等级">
-              <div>
-                <el-select v-model="form.registerMinLevel" class="!w-64">
-                  <el-option label="所有人（含非会员）" value="NONE" />
-                  <el-option label="VIP 及以上" value="VIP" />
+        <section class="fsec">
+          <div class="fsec-h">
+            <span class="fsec-n">03</span>
+            <h4 class="fsec-t">可见性与价格</h4>
+            <p class="fsec-d">「能看到」与「此刻能报名」是两件事</p>
+          </div>
+          <div class="fsec-b">
+            <el-form label-width="84px" label-position="left">
+              <el-form-item label="可见性">
+                <el-select v-model="form.visibility" class="!w-44">
+                  <el-option label="公开" value="PUBLIC" />
+                  <el-option label="仅 VIP" value="VIP" />
                   <el-option label="仅 SVIP" value="SVIP" />
                 </el-select>
-                <span class="mt-1 block text-xs text-slate-500">人工分阶段放开：先「仅 SVIP」，SVIP 报满后改「VIP 及以上」，最后改「所有人」。与「可见性」独立——能看到不代表此刻能报名。</span>
+              </el-form-item>
+
+              <div class="mb-3.5 grid gap-3 sm:grid-cols-3">
+                <label class="block">
+                  <span class="mb-1 block text-[11.5px] text-slate-500">标准积分</span>
+                  <el-input-number
+                    v-model="form.publicYuan"
+                    :min="0"
+                    :step="1"
+                    controls-position="right"
+                    class="!w-full"
+                  />
+                </label>
+                <label class="block">
+                  <span class="mb-1 block text-[11.5px] text-slate-500">VIP 积分</span>
+                  <el-input-number
+                    v-model="form.vipYuan"
+                    :min="0"
+                    :step="1"
+                    controls-position="right"
+                    class="!w-full"
+                  />
+                </label>
+                <label class="block">
+                  <span class="mb-1 block text-[11.5px] text-slate-500">SVIP 积分</span>
+                  <el-input-number
+                    v-model="form.svipYuan"
+                    :min="0"
+                    :step="1"
+                    controls-position="right"
+                    class="!w-full"
+                  />
+                </label>
               </div>
-            </el-form-item>
-            <el-form-item label="优惠券">
-              <div>
-                <el-checkbox v-model="form.allowCoupon">允许报名时使用优惠券</el-checkbox>
-                <span class="mt-0.5 block text-xs text-slate-500">关闭后本场新报名不能带券；已产生的报名与退款不受影响。</span>
-              </div>
-            </el-form-item>
-            <el-form-item label="代拍">
-              <div>
-                <el-checkbox v-model="form.allowProxyShoot">本场支持代拍</el-checkbox>
-                <span class="mt-0.5 block text-xs text-slate-500">
-                  勾选后自动生成一个独立的「代拍」报名项（不占用任何时段，会员无需到场），价格与正常报名一致。
-                  取消勾选会删除该项目；若已有代拍报名则不允许取消。
-                </span>
-              </div>
-            </el-form-item>
-          </el-form>
-          <el-alert v-if="hasRegistrations" type="warning" :closable="false" show-icon
-            :title="`该场次已有 ${editing?.capacityUsed} 人报名：可以改时间、加场、改价；有报名的时段不能删除，容量也不能小于已报名人数。`" />
+
+              <el-form-item label="可报名等级">
+                <div>
+                  <el-select v-model="form.registerMinLevel" class="!w-64">
+                    <el-option label="所有人（含非会员）" value="NONE" />
+                    <el-option label="VIP 及以上" value="VIP" />
+                    <el-option label="仅 SVIP" value="SVIP" />
+                  </el-select>
+                  <span class="mt-1 block text-[11px] leading-4 text-slate-500">
+                    人工分阶段放开：先「仅 SVIP」，SVIP 报满后改「VIP 及以上」，最后改「所有人」。与「可见性」独立——能看到不代表此刻能报名。
+                  </span>
+                </div>
+              </el-form-item>
+              <el-form-item label="优惠券">
+                <div>
+                  <el-checkbox v-model="form.allowCoupon">允许报名时使用优惠券</el-checkbox>
+                  <span class="mt-0.5 block text-[11px] text-slate-500">
+                    关闭后本场新报名不能带券；已产生的报名与退款不受影响。
+                  </span>
+                </div>
+              </el-form-item>
+              <el-form-item label="代拍">
+                <div>
+                  <el-checkbox v-model="form.allowProxyShoot">本场支持代拍</el-checkbox>
+                  <span class="mt-0.5 block text-[11px] leading-4 text-slate-500">
+                    勾选后自动生成一个独立的「代拍」报名项（不占用任何时段，会员无需到场），价格与正常报名一致。
+                    取消勾选会删除该项目；若已有代拍报名则不允许取消。
+                  </span>
+                </div>
+              </el-form-item>
+            </el-form>
+            <el-alert
+              v-if="hasRegistrations"
+              type="warning"
+              :closable="false"
+              show-icon
+              :title="`该场次已有 ${editing?.capacityUsed} 人报名：可以改时间、加场、改价；有报名的时段不能删除，容量也不能小于已报名人数。`"
+            />
+          </div>
         </section>
 
         <!-- 候补已下线（2026-11-13）：满员即不可报名，故此处只有退款规则，没有候补开关 -->
-        <section class="rounded-xl border border-slate-200 p-4">
-          <h4 class="mb-3 text-sm font-semibold text-slate-900">退款规则</h4>
-          <el-form label-width="120px" label-position="left">
-            <el-form-item label="免费取消提前量">
-              <div>
-                <el-input-number v-model="form.refundFreeHours" :min="0" :max="720" :step="1"
-                  controls-position="right" class="!w-32" />
-                <span class="ml-1 text-xs text-slate-500">小时</span>
-                <span class="mt-1 block text-xs text-slate-500">开始前 N 小时内取消将收取手续费</span>
+        <section class="fsec">
+          <div class="fsec-h">
+            <span class="fsec-n">04</span>
+            <h4 class="fsec-t">退款规则</h4>
+            <p class="fsec-d">取消报名时按开始时间倒推计算回充积分</p>
+          </div>
+          <div class="fsec-b">
+            <el-form label-width="112px" label-position="left">
+              <div class="grid gap-x-4 sm:grid-cols-2">
+                <el-form-item label="免费取消提前量">
+                  <div class="flex items-center gap-1.5">
+                    <el-input-number
+                      v-model="form.refundFreeHours"
+                      :min="0"
+                      :max="720"
+                      :step="1"
+                      controls-position="right"
+                      class="!w-28"
+                    />
+                    <span class="text-[11.5px] text-slate-500">小时</span>
+                  </div>
+                </el-form-item>
+                <el-form-item label="退款手续费率">
+                  <div class="flex items-center gap-1.5">
+                    <el-input-number
+                      v-model="form.refundFeeRatio"
+                      :min="0"
+                      :max="1"
+                      :step="0.01"
+                      :precision="2"
+                      controls-position="right"
+                      class="!w-28"
+                    />
+                    <span class="text-[11.5px] text-slate-500">0.1 = 扣 10%</span>
+                  </div>
+                </el-form-item>
               </div>
-            </el-form-item>
-            <el-form-item label="退款手续费率">
-              <div>
-                <el-input-number v-model="form.refundFeeRatio" :min="0" :max="1" :step="0.01"
-                  :precision="2" controls-position="right" class="!w-32" />
-                <span class="mt-1 block text-xs text-slate-500">0.1 表示扣除 10%；0 表示全额退款</span>
-              </div>
-            </el-form-item>
-          </el-form>
+              <p class="text-[11px] leading-4 text-slate-400">
+                开始前 N 小时内取消将收取手续费；费率填 0 表示全额回充。
+              </p>
+            </el-form>
+          </div>
         </section>
 
         <!-- 时段 -->
-        <section class="rounded-xl border border-slate-200 p-4">
-          <div class="mb-3 flex items-center justify-between">
-            <h4 class="text-sm font-semibold text-slate-900">时段</h4>
-            <el-button size="small" @click="addSession">+ 添加时段</el-button>
+        <section class="fsec">
+          <div class="fsec-h">
+            <span class="fsec-n">05</span>
+            <h4 class="fsec-t">时段</h4>
+            <p class="fsec-d">容量以时段为准，已有时段的总容量与已报名人数受服务端保护</p>
+            <el-button size="small" class="ml-auto" @click="addSession">
+              <Icon name="plus" :size="14" class="mr-1" />添加时段
+            </el-button>
           </div>
-          <div class="space-y-2">
-            <div v-for="(s, i) in sessions" :key="i"
-              class="grid grid-cols-2 items-end gap-2 rounded-lg bg-slate-50 p-2.5 sm:grid-cols-12">
+          <div class="fsec-b space-y-2">
+            <div
+              v-for="(s, i) in sessions"
+              :key="i"
+              class="grid grid-cols-2 items-end gap-2 rounded-lg border border-line bg-[var(--surface-2)] p-2.5 sm:grid-cols-12"
+            >
               <div class="col-span-2 sm:col-span-2">
-                <span class="mb-1 block text-xs text-slate-500">名称</span>
+                <span class="mb-1 block text-[11px] text-slate-500">名称</span>
                 <el-input v-model="s.label" placeholder="第一场" />
               </div>
               <div class="col-span-2 sm:col-span-3">
-                <span class="mb-1 block text-xs text-slate-500">开始</span>
-                <el-date-picker v-model="s.startAt" type="datetime" placeholder="开始"
-                  format="YYYY-MM-DD HH:mm" value-format="YYYY-MM-DDTHH:mm:ss" size="small" class="!w-full" />
+                <span class="mb-1 block text-[11px] text-slate-500">开始</span>
+                <el-date-picker
+                  v-model="s.startAt"
+                  type="datetime"
+                  placeholder="开始"
+                  format="YYYY-MM-DD HH:mm"
+                  value-format="YYYY-MM-DDTHH:mm:ss"
+                  size="small"
+                  class="!w-full"
+                />
               </div>
               <div class="col-span-2 sm:col-span-3">
-                <span class="mb-1 block text-xs text-slate-500">结束</span>
-                <el-date-picker v-model="s.endAt" type="datetime" placeholder="结束"
-                  format="YYYY-MM-DD HH:mm" value-format="YYYY-MM-DDTHH:mm:ss" size="small" class="!w-full" />
+                <span class="mb-1 block text-[11px] text-slate-500">结束</span>
+                <el-date-picker
+                  v-model="s.endAt"
+                  type="datetime"
+                  placeholder="结束"
+                  format="YYYY-MM-DD HH:mm"
+                  value-format="YYYY-MM-DDTHH:mm:ss"
+                  size="small"
+                  class="!w-full"
+                />
               </div>
               <div class="col-span-2 sm:col-span-2">
-                <span class="mb-1 block text-xs text-slate-500">容量</span>
-                <el-input-number v-model="s.capacity" :min="1" :step="1"
-                  controls-position="right" size="small" class="!w-full" />
+                <span class="mb-1 block text-[11px] text-slate-500">容量</span>
+                <el-input-number
+                  v-model="s.capacity"
+                  :min="1"
+                  :step="1"
+                  controls-position="right"
+                  size="small"
+                  class="!w-full"
+                />
               </div>
               <div class="col-span-2 flex justify-end sm:col-span-2">
-                <el-button size="small" text type="danger" :disabled="sessions.length <= 1" @click="removeSession(i)">删除</el-button>
+                <button
+                  type="button"
+                  class="row-act is-danger"
+                  :disabled="sessions.length <= 1"
+                  :class="sessions.length <= 1 ? 'cursor-not-allowed opacity-40' : ''"
+                  @click="removeSession(i)"
+                >
+                  删除
+                </button>
               </div>
             </div>
           </div>
         </section>
 
         <!-- 图片 -->
-        <section class="rounded-xl border border-slate-200 p-4">
-          <h4 class="mb-1 text-sm font-semibold text-slate-900">图片</h4>
-          <p class="mb-3 text-xs leading-5 text-slate-500">
-            每位模特各自一张本场照片 + 一组当日服装；场地照片由整场共用，不需要按模特重复上传。
-          </p>
+        <section class="fsec">
+          <div class="fsec-h">
+            <span class="fsec-n">06</span>
+            <h4 class="fsec-t">图片</h4>
+            <p class="fsec-d">每位模特各自一张本场照片 + 一组当日服装；场地照片整场共用</p>
+          </div>
+          <div class="fsec-b">
+            <!-- 每位模特一张卡片：不分主副，配置方式完全一致 -->
+            <div v-if="form.modelIds.length" class="space-y-3">
+              <div
+                v-for="(mid, idx) in form.modelIds"
+                :key="mid"
+                class="rounded-xl border border-line bg-[var(--surface-2)] p-3"
+              >
+                <div class="mb-2 flex items-center justify-between gap-2">
+                  <span class="text-[12.5px] font-medium text-ink">
+                    模特 {{ idx + 1 }} · {{ modelNameOf(mid) }}
+                  </span>
+                  <span class="text-[10.5px] text-slate-400">照片与服装各自独立</span>
+                </div>
 
-          <!-- 每位模特一张卡片：不分主副，配置方式完全一致 -->
-          <div v-if="form.modelIds.length" class="space-y-3">
-            <div v-for="(mid, idx) in form.modelIds" :key="mid"
-              class="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
-              <div class="mb-2 flex items-center justify-between gap-2">
-                <span class="text-sm font-medium text-slate-800">
-                  模特 {{ idx + 1 }} · {{ modelNameOf(mid) }}
-                </span>
-                <span class="text-[11px] text-slate-400">照片与服装各自独立</span>
-              </div>
-
-              <!-- 本场照片 -->
-              <p class="mb-1.5 text-xs font-medium text-slate-600">本场照片</p>
-              <div v-if="modelPhotoPool(mid).length" class="space-y-2">
-                <div class="flex flex-wrap items-start gap-3">
-                  <div class="h-20 w-20 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white">
-                    <img v-if="form.modelPhotos[idx]?.[0]" :src="form.modelPhotos[idx]![0]" alt=""
-                      class="h-full w-full object-cover" />
-                    <span v-else class="flex h-full items-center justify-center px-1 text-center text-[11px] text-slate-500">未选</span>
+                <!-- 本场照片 -->
+                <p class="mb-1.5 text-[11.5px] font-medium text-slate-600">本场照片</p>
+                <div v-if="modelPhotoPool(mid).length" class="space-y-2">
+                  <div class="flex flex-wrap items-start gap-3">
+                    <div
+                      class="h-20 w-20 shrink-0 overflow-hidden rounded-[10px] border border-line bg-[var(--surface)]"
+                    >
+                      <img
+                        v-if="form.modelPhotos[idx]?.[0]"
+                        :src="form.modelPhotos[idx]![0]"
+                        alt=""
+                        class="h-full w-full object-cover"
+                      />
+                      <span
+                        v-else
+                        class="flex h-full items-center justify-center px-1 text-center text-[11px] text-slate-400"
+                      >
+                        未选
+                      </span>
+                    </div>
+                    <div class="min-w-0 text-[11.5px] leading-relaxed text-slate-500">
+                      <p>
+                        从 <span class="font-medium text-slate-700">{{ modelNameOf(mid) }}</span>
+                        的照片库里选 1 张。
+                      </p>
+                      <p v-if="idx === 0" class="text-slate-400">第一位模特的照片同时作为列表封面。</p>
+                      <button
+                        type="button"
+                        class="mt-1 text-brand-soft hover:underline"
+                        @click="randomModelPhotoAt(idx)"
+                      >
+                        随机换一张
+                      </button>
+                    </div>
                   </div>
-                  <div class="min-w-0 text-xs leading-relaxed text-slate-500">
-                    <p>从 <span class="font-medium text-slate-700">{{ modelNameOf(mid) }}</span> 的照片库里选 1 张。</p>
-                    <p v-if="idx === 0" class="text-slate-400">第一位模特的照片同时作为列表封面。</p>
-                    <button type="button" class="mt-1 text-blue-600 hover:underline"
-                      @click="randomModelPhotoAt(idx)">随机换一张</button>
+                  <div class="flex flex-wrap gap-2">
+                    <button
+                      v-for="url in modelPhotoPool(mid)"
+                      :key="url"
+                      type="button"
+                      class="relative h-14 w-14 overflow-hidden rounded-[10px] border-2 transition"
+                      :class="
+                        form.modelPhotos[idx]?.[0] === url
+                          ? 'border-brand'
+                          : 'border-line hover:border-slate-400'
+                      "
+                      @click="pickModelPhotoAt(idx, url)"
+                    >
+                      <img :src="url" alt="" class="h-full w-full object-cover" />
+                      <span
+                        v-if="form.modelPhotos[idx]?.[0] === url"
+                        class="absolute inset-x-0 bottom-0 bg-[var(--accent-solid)] py-0.5 text-center text-[10px] text-white"
+                      >
+                        已选
+                      </span>
+                    </button>
                   </div>
                 </div>
-                <div class="flex flex-wrap gap-2">
-                  <button v-for="url in modelPhotoPool(mid)" :key="url" type="button"
-                    class="relative h-14 w-14 overflow-hidden rounded-lg border-2 transition"
-                    :class="form.modelPhotos[idx]?.[0] === url ? 'border-blue-500' : 'border-slate-200 hover:border-slate-400'"
-                    @click="pickModelPhotoAt(idx, url)">
-                    <img :src="url" alt="" class="h-full w-full object-cover" />
-                    <span v-if="form.modelPhotos[idx]?.[0] === url"
-                      class="absolute inset-x-0 bottom-0 bg-blue-500/85 py-0.5 text-center text-[10px] text-white">已选</span>
-                  </button>
-                </div>
-              </div>
-              <p v-else class="rounded-lg border border-dashed border-slate-300 bg-white px-3 py-3 text-center text-xs text-slate-500">
-                该模特还没有照片，请先到「模特管理」补充。
-              </p>
+                <p
+                  v-else
+                  class="rounded-lg border border-dashed border-slate-300 bg-[var(--surface)] px-3 py-3 text-center text-[11.5px] text-slate-500"
+                >
+                  该模特还没有照片，请先到「模特管理」补充。
+                </p>
 
-              <!-- 当日服装 -->
-              <p class="mb-1.5 mt-3 text-xs font-medium text-slate-600">当日服装</p>
-              <ImageUploader v-model="form.modelWardrobes[idx]" :max="9" cover-hint="" />
+                <!-- 当日服装 -->
+                <p class="mb-1.5 mt-3 text-[11.5px] font-medium text-slate-600">当日服装</p>
+                <ImageUploader v-model="form.modelWardrobes[idx]" :max="9" cover-hint="" />
+              </div>
             </div>
-          </div>
 
-          <!-- 未指定模特：整场自由上传 -->
-          <div v-else>
-            <p class="mb-1.5 text-xs font-medium text-slate-600">模特照片</p>
-            <ImageUploader v-model="form.posters" :max="1" cover-hint="" />
-            <p class="mb-1.5 mt-3 text-xs font-medium text-slate-600">当日服装</p>
-            <ImageUploader v-model="form.wardrobeShared" :max="9" cover-hint="" />
-            <p class="mt-1 text-xs text-slate-500">未指定模特时可自由上传；选定模特后会自动改用该模特照片库。</p>
-          </div>
+            <!-- 未指定模特：整场自由上传 -->
+            <div v-else>
+              <p class="mb-1.5 text-[11.5px] font-medium text-slate-600">模特照片</p>
+              <ImageUploader v-model="form.posters" :max="1" cover-hint="" />
+              <p class="mb-1.5 mt-3 text-[11.5px] font-medium text-slate-600">当日服装</p>
+              <ImageUploader v-model="form.wardrobeShared" :max="9" cover-hint="" />
+              <p class="mt-1 text-[11px] text-slate-400">
+                未指定模特时可自由上传；选定模特后会自动改用该模特照片库。
+              </p>
+            </div>
 
-          <div class="mt-4 border-t border-slate-200 pt-3">
-            <p class="mb-1.5 text-xs font-medium text-slate-600">场地照片</p>
-            <ImageUploader v-model="form.venuePhotos" :max="9" cover-hint="" />
-            <p class="mt-1 text-xs text-slate-400">整场共用一组，不分模特。</p>
+            <div class="mt-4 border-t border-line pt-3">
+              <p class="mb-1.5 text-[11.5px] font-medium text-slate-600">场地照片</p>
+              <ImageUploader v-model="form.venuePhotos" :max="9" cover-hint="" />
+              <p class="mt-1 text-[11px] text-slate-400">整场共用一组，不分模特。</p>
+            </div>
           </div>
         </section>
 
         <!-- 须知 -->
-        <section class="rounded-xl border border-slate-200 p-4">
-          <h4 class="mb-3 text-sm font-semibold text-slate-900">报名须知</h4>
-          <el-form label-width="96px" label-position="left">
-            <el-form-item label="须知内容">
-              <el-input v-model="form.notice" type="textarea" :rows="4"
-                placeholder="例：&#10;1. 请提前 10 分钟到场签到&#10;2. 开始前 48 小时可免费取消" />
-            </el-form-item>
-          </el-form>
+        <section class="fsec">
+          <div class="fsec-h">
+            <span class="fsec-n">07</span>
+            <h4 class="fsec-t">报名须知</h4>
+            <p class="fsec-d">会显示在前台场次详情与票根页</p>
+          </div>
+          <div class="fsec-b">
+            <el-form label-width="84px" label-position="left">
+              <el-form-item label="须知内容">
+                <el-input
+                  v-model="form.notice"
+                  type="textarea"
+                  :rows="4"
+                  placeholder="例：&#10;1. 请提前 10 分钟到场签到&#10;2. 开始前 48 小时可免费取消"
+                />
+              </el-form-item>
+            </el-form>
+          </div>
         </section>
       </div>
 
       <template #footer>
-        <div class="flex items-center justify-end gap-2">
-          <el-button @click="dialogOpen = false">取消</el-button>
-          <el-button type="primary" :loading="saving" @click="save">{{ editing ? '保存修改' : '创建场次' }}</el-button>
+        <div class="flex items-center justify-between gap-2">
+          <p class="hidden text-[11px] text-slate-400 sm:block">
+            {{ editing ? '只提交真正改动的字段，未改的保持库中原值' : '新建后先存为草稿，确认无误再发布' }}
+          </p>
+          <div class="flex items-center gap-2">
+            <el-button @click="dialogOpen = false">取消</el-button>
+            <el-button type="primary" :loading="saving" @click="save">
+              {{ editing ? '保存修改' : '创建场次' }}
+            </el-button>
+          </div>
         </div>
       </template>
     </el-dialog>
 
     <!-- 海报配置：标题与两张二维码对所有场次统一生效 -->
     <el-dialog v-model="qrDialogOpen" title="海报配置" width="min(520px, 94vw)" destroy-on-close>
-      <p class="mb-3 text-sm text-slate-500">
+      <p class="mb-3 text-[11.5px] leading-5 text-slate-500">
         标题与两张码统一用于导出的场次海报；客服码同时展示在前台报名页。留空保存即恢复默认 / 清除。
       </p>
-      <el-form label-width="96px" label-position="left">
+      <el-form label-width="84px" label-position="left">
         <el-form-item label="左上角标题">
           <div class="w-full">
-            <el-input v-model="brandTitleDraft" maxlength="32" show-word-limit
-              :placeholder="DEFAULT_BRAND_TITLE" clearable />
-            <span class="mt-1 block text-xs text-slate-500">留空使用默认标题：{{ DEFAULT_BRAND_TITLE }}</span>
+            <el-input
+              v-model="brandTitleDraft"
+              maxlength="32"
+              show-word-limit
+              :placeholder="DEFAULT_BRAND_TITLE"
+              clearable
+            />
+            <span class="mt-1 block text-[11px] text-slate-500">
+              留空使用默认标题：{{ DEFAULT_BRAND_TITLE }}
+            </span>
           </div>
         </el-form-item>
       </el-form>
       <div class="grid gap-4 sm:grid-cols-2">
         <div>
-          <p class="mb-1.5 text-xs font-medium text-slate-600">网站二维码（上方）</p>
+          <p class="mb-1.5 text-[11.5px] font-medium text-slate-600">网站二维码（上方）</p>
           <ImageUploader v-model="siteQrDraft" :max="1" cover-hint="" />
-          <p class="mt-1 text-xs text-slate-500">未上传时使用内置默认图</p>
+          <p class="mt-1 text-[11px] text-slate-500">未上传时使用内置默认图</p>
         </div>
         <div>
-          <p class="mb-1.5 text-xs font-medium text-slate-600">客服二维码（下方）</p>
+          <p class="mb-1.5 text-[11.5px] font-medium text-slate-600">客服二维码（下方）</p>
           <ImageUploader v-model="qrDraft" :max="1" cover-hint="" />
-          <p class="mt-1 text-xs text-slate-500">未上传时海报画占位框</p>
+          <p class="mt-1 text-[11px] text-slate-500">未上传时海报画占位框</p>
         </div>
       </div>
-      <p class="mt-2 text-xs text-slate-500">建议使用正方形、四周留白的二维码图片，扫码识别率更稳。</p>
+      <p class="mt-2 text-[11px] text-slate-500">
+        建议使用正方形、四周留白的二维码图片，扫码识别率更稳。
+      </p>
       <template #footer>
         <div class="flex items-center justify-end gap-2">
           <el-button @click="qrDialogOpen = false">取消</el-button>

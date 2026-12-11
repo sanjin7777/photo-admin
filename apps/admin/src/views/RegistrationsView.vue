@@ -18,6 +18,8 @@ import { useUiStore } from '../stores/ui';
 import { EVENT_STATUS, MEMBER_LEVEL, PAYMENT_STATUS, REGISTRATION_SOURCE, REGISTRATION_STATUS, metaOf, personLabel, shortTime, points } from '../utils/labels';
 import { loadAllPages } from '../utils/loadAll';
 import AppPagination from '../components/AppPagination.vue';
+import PageHeader from '../components/ui/PageHeader.vue';
+import Icon from '../components/ui/Icon.vue';
 
 const ui = useUiStore();
 const route = useRoute();
@@ -764,200 +766,203 @@ async function exportCsv(): Promise<void> {
 
 <template>
   <section>
-    <div class="mb-4 flex flex-wrap items-start justify-between gap-3">
-      <div>
-        <h1 class="text-xl font-semibold text-slate-900">
-          {{ scoped ? `报名管理 · ${eventTitle || '当前场次'}` : '报名管理' }}
-        </h1>
-        <p class="mt-1 text-sm text-slate-500">
-          普通用户线上登记后为「待支付」，收到款后点「确认收款」才转为已确认；会员登记直接结算积分，无需确认。
-        </p>
-      </div>
-      <div class="flex flex-wrap gap-2">
-        <el-button v-if="scoped" @click="clearScope">查看全部场次的报名</el-button>
-        <el-button @click="openAvoid">回避名单</el-button>
-        <el-button type="primary" @click="openManual">+ 手动录入报名</el-button>
-      </div>
-    </div>
-
-    <div class="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3">
-      <el-input v-model="keyword" placeholder="搜索微信号或场次" clearable class="!w-56" />
-      <el-select v-model="statusFilter" placeholder="全部状态" clearable class="!w-36">
-        <el-option v-for="(m, k) in REGISTRATION_STATUS" :key="k" :label="m.label" :value="k" />
-      </el-select>
-      <el-select v-model="paymentFilter" placeholder="全部状态" clearable class="!w-36">
-        <el-option v-for="(m, k) in PAYMENT_STATUS" :key="k" :label="m.label" :value="k" />
-      </el-select>
-      <el-button v-if="unpaidTotal" size="small" type="warning" plain @click="paymentFilter = 'UNPAID'">
-        待收款 {{ unpaidTotal }}
+    <PageHeader
+      eyebrow="运营 · 报名"
+      :title="scoped ? `报名管理 · ${eventTitle || '当前场次'}` : '报名管理'"
+      :description="scoped
+        ? `只显示该场次的报名，共 ${total} 条；点「查看全部」回到全量列表。`
+        : '普通用户线上登记后为「待支付」，收到款后点「确认收款」才转为已确认；会员登记直接结算积分，无需确认。'"
+    >
+      <el-button v-if="scoped" plain @click="clearScope">查看全部</el-button>
+      <el-button plain @click="openAvoid">
+        <Icon name="user" class="mr-1 h-4 w-4" />回避名单
       </el-button>
-      <!-- 报名时间范围：按本地自然日筛（含首含尾），财务对账不必再导出 CSV -->
-      <span class="flex items-center gap-1 text-xs text-slate-500">
-        报名时间
-        <el-date-picker v-model="dateRange" type="daterange" unlink-panels
-          range-separator="至" start-placeholder="开始" end-placeholder="结束"
-          format="YYYY-MM-DD" value-format="YYYY-MM-DD" size="small" class="!w-56" />
-      </span>
-      <el-button v-if="keyword || statusFilter || paymentFilter || sessionFilter || dateFrom || dateTo" size="small" text @click="resetFilters">清空筛选</el-button>
-      <el-button size="small" @click="exportCsv">导出筛选结果</el-button>
-      <span class="ml-auto text-xs text-slate-500">
-        {{ scoped ? `本场次 ${total} 条` : `共 ${total} 条` }}
-      </span>
+      <el-button type="primary" @click="openManual">
+        <Icon name="plus" class="mr-1 h-4 w-4" />手动录入报名
+      </el-button>
+    </PageHeader>
+
+    <!-- 筛选：一条工具条，右侧放导出与计数 -->
+    <div class="card mb-3 px-3.5 py-2.5">
+      <div class="flex flex-wrap items-center gap-2">
+        <el-input v-model="keyword" placeholder="搜索微信号或场次" clearable class="!w-44" />
+        <el-select v-model="statusFilter" placeholder="全部状态" clearable class="!w-28">
+          <el-option v-for="(m, k) in REGISTRATION_STATUS" :key="k" :label="m.label" :value="k" />
+        </el-select>
+        <el-select v-model="paymentFilter" placeholder="全部收款" clearable class="!w-28">
+          <el-option v-for="(m, k) in PAYMENT_STATUS" :key="k" :label="m.label" :value="k" />
+        </el-select>
+        <button v-if="unpaidTotal" type="button" class="seatpill is-on" @click="paymentFilter = 'UNPAID'">
+          待收款 <span class="n">{{ unpaidTotal }}</span>
+        </button>
+        <el-date-picker
+          v-model="dateRange" type="daterange" unlink-panels size="default"
+          range-separator="至" start-placeholder="报名起" end-placeholder="报名止"
+          format="YYYY-MM-DD" value-format="YYYY-MM-DD"
+          style="width: 252px; flex: 0 0 252px"
+        />
+        <el-button v-if="keyword || statusFilter || paymentFilter || sessionFilter || dateFrom || dateTo" text @click="resetFilters">
+          清空筛选
+        </el-button>
+        <span class="ml-auto flex items-center gap-2">
+          <span class="text-[12px] text-slate-500">{{ scoped ? `本场次 ${total} 条` : `共 ${total} 条` }}</span>
+          <el-button plain @click="exportCsv">
+            <Icon name="download" class="mr-1 h-4 w-4" />导出
+          </el-button>
+        </span>
+      </div>
     </div>
 
     <!-- 批量工具条：只在有勾选时出现，避免平时占地方 -->
-    <div v-if="selected.length" class="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-blue-200 bg-blue-50/60 p-3">
-      <span class="text-xs font-medium text-blue-800">已选 {{ selected.length }} 条</span>
+    <div v-if="selected.length" class="selbar mb-3">
+      <span class="font-medium">已选 {{ selected.length }} 条</span>
       <el-button size="small" type="primary" :loading="batchBusy" :disabled="!batchCheckInIds.length" @click="runBatch('CHECK_IN')">
         批量签到{{ batchCheckInIds.length ? ` (${batchCheckInIds.length})` : '' }}
       </el-button>
-      <el-button size="small" type="success" :loading="batchBusy" :disabled="!batchPayIds.length" @click="runBatch('CONFIRM_PAYMENT')">
+      <el-button size="small" :loading="batchBusy" :disabled="!batchPayIds.length" @click="runBatch('CONFIRM_PAYMENT')">
         批量确认收款{{ batchPayIds.length ? ` (${batchPayIds.length})` : '' }}
       </el-button>
       <el-button size="small" text @click="selected = []">取消选择</el-button>
-      <span class="ml-auto text-[11px] text-blue-700">只会处理当前页中状态允许的记录，其余的自动跳过</span>
+      <span class="ml-auto text-[11px] opacity-75">只处理当前页中状态允许的记录，其余自动跳过</span>
     </div>
 
-    <!-- 时段占用条：一眼看出哪个时段已满 / 还差几人，点击只看该时段 -->
-    <div v-if="scoped && scopedEvent" class="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3">
-      <span class="text-xs font-medium text-slate-600">时段名额：</span>
-      <button
-        v-for="s in scopedEvent.sessions"
-        :key="s.id"
-        class="flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition"
-        :class="sessionFilter === s.id ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'"
-        @click="sessionFilter = sessionFilter === s.id ? '' : s.id"
-      >
-        <span class="font-medium">{{ s.label }}</span>
-        <!-- 代拍不限人数：不显示 x/y 与余量，只显示已约数量 -->
-        <template v-if="s.kind === 'PROXY'">
-          <span>{{ s.capacityUsed }} 单</span>
-          <span class="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[11px] text-emerald-700">不限</span>
-        </template>
-        <template v-else>
-          <span>{{ s.capacityUsed }}/{{ s.capacity }}</span>
-          <span
-            class="rounded-full px-1.5 py-0.5 text-[11px]"
-            :class="s.capacityUsed >= s.capacity ? 'bg-rose-50 text-rose-600' : 'bg-emerald-50 text-emerald-700'"
+    <!-- 时段占用：一眼看出哪个时段已满，点击只看该时段 -->
+    <div v-if="scoped && scopedEvent" class="card mb-3 px-3.5 py-2.5">
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <span class="text-[11.5px] tracking-wide text-slate-500">时段名额</span>
+        <div class="seatpills">
+          <button
+            v-for="s in scopedEvent.sessions" :key="s.id" type="button"
+            class="seatpill" :class="sessionFilter === s.id ? 'is-on' : ''"
+            @click="sessionFilter = sessionFilter === s.id ? '' : s.id"
           >
-            {{ s.capacityUsed >= s.capacity ? '已满' : `余 ${s.capacity - s.capacityUsed}` }}
-          </span>
-        </template>
-      </button>
-      <span class="text-xs text-slate-500">点击时段只看该时段报名，再点一次取消</span>
+            <span class="font-medium">{{ s.label }}</span>
+            <!-- 代拍不限人数：不显示 x/y 与余量，只显示已约数量 -->
+            <template v-if="s.kind === 'PROXY'">
+              <span class="n">{{ s.capacityUsed }} 单</span>
+              <span class="text-[11px] text-[var(--ok)]">不限</span>
+            </template>
+            <template v-else>
+              <span class="n">{{ s.capacityUsed }}/{{ s.capacity }}</span>
+              <span class="text-[11px]" :class="s.capacityUsed >= s.capacity ? 'text-[var(--danger-2)]' : 'text-[var(--ok)]'">
+                {{ s.capacityUsed >= s.capacity ? '已满' : `余 ${s.capacity - s.capacityUsed}` }}
+              </span>
+            </template>
+          </button>
+        </div>
+        <span class="text-[11px] text-slate-500">点击时段只看该时段报名，再点一次取消</span>
+      </div>
     </div>
 
-    <div class="overflow-hidden rounded-xl border border-slate-200 bg-white">
-      <table class="hidden w-full text-left text-sm md:table">
-        <thead class="bg-slate-50 text-xs text-slate-500">
+    <div class="card overflow-hidden">
+      <table class="dt hidden md:table">
+        <thead>
           <tr>
-            <th class="w-10 px-3 py-2.5">
-              <input type="checkbox" class="h-4 w-4 accent-blue-600" :checked="allChecked"
+            <th class="w-10">
+              <input type="checkbox" class="h-4 w-4 accent-brand" :checked="allChecked"
                 aria-label="全选当前页" @change="toggleAll(($event.target as HTMLInputElement).checked)" />
             </th>
-            <th class="px-3 py-2.5 font-medium">用户</th>
-            <th class="px-3 py-2.5 font-medium">场次</th>
-            <th class="px-3 py-2.5 font-medium">时段</th>
-            <th class="px-3 py-2.5 font-medium">状态</th>
-            <th class="px-3 py-2.5 font-medium">收款</th>
-            <th class="px-3 py-2.5 font-medium">费用</th>
-            <th class="px-3 py-2.5 text-right font-medium">操作</th>
+            <th style="width: 184px">用户</th>
+            <th style="min-width: 170px">场次</th>
+            <th style="width: 100px">时段</th>
+            <th style="width: 80px">状态</th>
+            <th style="width: 90px">收款</th>
+            <th style="width: 92px">费用</th>
+            <th class="text-right" style="width: 174px">操作</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="r in filtered" :key="r.id" class="border-t border-slate-100 hover:bg-slate-50/60">
-            <td class="px-3 py-2.5">
-              <input v-model="selected" type="checkbox" :value="r.id" class="h-4 w-4 accent-blue-600"
+          <tr v-for="r in filtered" :key="r.id">
+            <td>
+              <input v-model="selected" type="checkbox" :value="r.id" class="h-4 w-4 accent-brand"
                 :aria-label="`选择报名 ${r.id}`" />
             </td>
-            <td class="px-3 py-2.5">
-              <p class="font-medium text-slate-900">{{ personLabel(r.userNickname, r.userWechatId, r.userId, { withWechat: false }) }}</p>
-              <p class="text-xs text-slate-500">{{ r.userWechatId ? `微信号 ${r.userWechatId}` : `用户 #${r.userId}` }}</p>
-              <p class="text-xs text-slate-500">
-                报名 #{{ r.id }}
-                <span class="ml-1 rounded px-1.5 py-0.5 text-[11px]" :class="metaOf(REGISTRATION_SOURCE, r.source).cls">{{ metaOf(REGISTRATION_SOURCE, r.source).label }}</span>
+            <td>
+              <p class="flex items-center gap-1.5 font-medium text-ink">
+                <span class="clamp-1">{{ personLabel(r.userNickname, r.userWechatId, r.userId, { withWechat: false }) }}</span>
+                <span class="shrink-0 rounded px-1 py-0.5 text-[10px] font-normal" :class="metaOf(REGISTRATION_SOURCE, r.source).cls">{{ metaOf(REGISTRATION_SOURCE, r.source).label }}</span>
               </p>
-              <p class="text-xs text-slate-500">{{ shortTime(r.createdAt) }}</p>
+              <p class="mt-0.5 clamp-1 text-[11.5px] text-slate-500">{{ r.userWechatId ? `微信号 ${r.userWechatId}` : `用户 #${r.userId}` }}</p>
+              <p class="mt-0.5 whitespace-nowrap text-[11px] text-slate-400">#{{ r.id }} · {{ shortTime(r.createdAt) }}</p>
             </td>
-            <td class="px-3 py-2.5">
-              <p class="clamp-1 text-slate-700"
+            <td>
+              <p class="clamp-1 text-[13px] text-ink-2"
                 :title="r.eventTitle ?? r.event?.title ?? `场次 #${r.eventId}`">{{ r.eventTitle ?? r.event?.title ?? `场次 #${r.eventId}` }}</p>
             </td>
-            <td class="whitespace-nowrap px-3 py-2.5 text-slate-600">
-              {{ r.sessionLabel ?? r.session?.label ?? '—' }}
-              <p class="text-xs text-slate-500">{{ shortTime(r.sessionStartAt ?? r.session?.startAt) }}</p>
+            <td class="whitespace-nowrap">
+              <p class="text-[13px] text-ink-2">{{ r.sessionLabel ?? r.session?.label ?? '—' }}</p>
+              <p class="mt-0.5 text-[11.5px] text-slate-500">{{ shortTime(r.sessionStartAt ?? r.session?.startAt) }}</p>
               <!-- 改期次数要露出来：会员说「我没改过」时，运营得能当场对上 -->
-              <p v-if="r.sessionSwitchCount" class="text-xs text-amber-600">已改期 {{ r.sessionSwitchCount }} 次</p>
+              <p v-if="r.sessionSwitchCount" class="mt-0.5 text-[11.5px] text-[var(--warn-2)]">已改期 {{ r.sessionSwitchCount }} 次</p>
             </td>
-            <td class="whitespace-nowrap px-3 py-2.5">
-              <span class="rounded-full px-2 py-0.5 text-xs" :class="metaOf(REGISTRATION_STATUS, r.status).cls">
+            <td class="whitespace-nowrap">
+              <span class="inline-flex items-center rounded-full px-2 py-0.5 text-[11.5px]" :class="metaOf(REGISTRATION_STATUS, r.status).cls">
                 {{ metaOf(REGISTRATION_STATUS, r.status).label }}
               </span>
-              <!-- 候补已下线（2026-11-13）：不再展示候补序号 -->
             </td>
-            <td class="whitespace-nowrap px-3 py-2.5">
-              <span class="rounded-full px-2 py-0.5 text-xs" :class="metaOf(PAYMENT_STATUS, r.paymentStatus).cls">
+            <td class="whitespace-nowrap">
+              <span class="inline-flex items-center rounded-full px-2 py-0.5 text-[11.5px]" :class="metaOf(PAYMENT_STATUS, r.paymentStatus).cls">
                 {{ metaOf(PAYMENT_STATUS, r.paymentStatus).label }}
               </span>
             </td>
-            <td class="px-3 py-2.5">
-              <p class="font-medium text-slate-900">{{ points(r.feeCent) }}</p>
-              <p v-if="r.discountCent > 0" class="clamp-1 max-w-[168px] text-xs text-emerald-600"
+            <td>
+              <p class="font-medium text-ink">{{ points(r.feeCent) }}</p>
+              <p v-if="r.discountCent > 0" class="mt-0.5 text-[11px] text-[var(--ok)]"
                 :title="`原 ${points(r.originalFeeCent)} · ${r.couponTitle ?? '优惠券'}`">
-                原 {{ points(r.originalFeeCent) }} · {{ r.couponTitle ?? '优惠券' }}
+                省 {{ points(r.discountCent) }}
               </p>
             </td>
-            <td class="px-3 py-2.5 text-right whitespace-nowrap">
+            <td class="whitespace-nowrap text-right">
               <el-button v-if="canConfirmPay(r)" size="small" type="primary" @click="confirmPay(r)">确认收款</el-button>
-              <el-button v-if="canCheckIn(r)" size="small" @click="act(r, 'CHECK_IN')">签到</el-button>
-              <el-button v-if="canSwitchSession(r)" size="small" text @click="openSwitch(r)">改时段</el-button>
-              <el-button v-if="canCancel(r)" size="small" text type="danger" @click="act(r, 'CANCEL')">取消</el-button>
+              <el-button v-if="canCheckIn(r)" size="small" plain class="!ml-1.5" @click="act(r, 'CHECK_IN')">签到</el-button>
+              <el-button v-if="canSwitchSession(r)" size="small" text class="!ml-1" @click="openSwitch(r)">改时段</el-button>
+              <el-button v-if="canCancel(r)" size="small" text class="!ml-1" @click="act(r, 'CANCEL')">取消</el-button>
               <span v-if="!canConfirmPay(r) && !canCheckIn(r) && !canCancel(r) && !canSwitchSession(r)"
-                class="text-xs text-slate-300">—</span>
+                class="text-[11.5px] text-slate-300">—</span>
             </td>
           </tr>
           <tr v-if="!loading && !filtered.length">
-            <td colspan="8" class="px-3 py-14 text-center">
-              <p class="text-sm text-slate-600">没有匹配的报名</p>
-              <p class="mt-1 text-xs text-slate-500">可以清空筛选，或用「+ 手动录入报名」补录线下报名</p>
+            <td colspan="8" class="py-16 text-center">
+              <p class="text-[13px] text-ink-2">没有匹配的报名</p>
+              <p class="mt-1 text-[11.5px] text-slate-500">可以清空筛选，或用「手动录入报名」补录线下报名</p>
             </td>
           </tr>
         </tbody>
       </table>
 
       <!-- 移动端卡片 -->
-      <div class="divide-y divide-slate-100 md:hidden">
-        <div v-if="filtered.length" class="flex items-center gap-2 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-          <input type="checkbox" class="h-4 w-4 accent-blue-600" :checked="allChecked"
+      <div class="divide-y divide-line md:hidden">
+        <div v-if="filtered.length" class="flex items-center gap-2 bg-[var(--surface-2)] px-3.5 py-2 text-[11.5px] text-slate-500">
+          <input type="checkbox" class="h-4 w-4 accent-brand" :checked="allChecked"
             aria-label="全选当前页" @change="toggleAll(($event.target as HTMLInputElement).checked)" />
           <span>全选本页</span>
         </div>
-        <div v-for="r in filtered" :key="r.id" class="p-3">
+        <div v-for="r in filtered" :key="r.id" class="p-3.5">
           <div class="flex items-start justify-between gap-2">
-            <input v-model="selected" type="checkbox" :value="r.id" class="mt-0.5 h-4 w-4 shrink-0 accent-blue-600"
+            <input v-model="selected" type="checkbox" :value="r.id" class="mt-0.5 h-4 w-4 shrink-0 accent-brand"
               :aria-label="`选择报名 ${r.id}`" />
             <div class="min-w-0 flex-1">
-              <p class="clamp-1 font-medium text-slate-900">{{ personLabel(r.userNickname, r.userWechatId, r.userId, { withWechat: false }) }}</p>
-              <p class="clamp-1 text-xs text-slate-500">{{ r.userWechatId ? `微信号 ${r.userWechatId}` : `用户 #${r.userId}` }}</p>
-              <p class="mt-0.5 clamp-1 text-xs text-slate-500">{{ r.eventTitle ?? r.event?.title ?? `场次 #${r.eventId}` }}</p>
-              <p class="mt-0.5 text-xs text-slate-500">{{ r.sessionLabel ?? r.session?.label ?? '—' }} · {{ points(r.feeCent) }}</p>
-              <p class="text-xs text-slate-500">报名 #{{ r.id }} · {{ shortTime(r.createdAt) }}</p>
-              <p v-if="r.discountCent > 0" class="text-xs text-emerald-600">原 {{ points(r.originalFeeCent) }} · {{ r.couponTitle ?? '优惠券' }}</p>
+              <p class="clamp-1 font-medium text-ink">{{ personLabel(r.userNickname, r.userWechatId, r.userId, { withWechat: false }) }}</p>
+              <p class="clamp-1 text-[11.5px] text-slate-500">{{ r.userWechatId ? `微信号 ${r.userWechatId}` : `用户 #${r.userId}` }}</p>
+              <p class="mt-1 clamp-1 text-[12.5px] text-ink-2">{{ r.eventTitle ?? r.event?.title ?? `场次 #${r.eventId}` }}</p>
+              <p class="mt-0.5 text-[11.5px] text-slate-500">{{ r.sessionLabel ?? r.session?.label ?? '—' }} · {{ points(r.feeCent) }}</p>
+              <p class="text-[11.5px] text-slate-400">报名 #{{ r.id }} · {{ shortTime(r.createdAt) }}</p>
+              <p v-if="r.discountCent > 0" class="text-[11.5px] text-[var(--ok)]">原 {{ points(r.originalFeeCent) }} · {{ r.couponTitle ?? '优惠券' }}</p>
             </div>
             <div class="flex shrink-0 flex-col items-end gap-1">
-              <span class="rounded-full px-2 py-0.5 text-[11px]" :class="metaOf(REGISTRATION_SOURCE, r.source).cls">{{ metaOf(REGISTRATION_SOURCE, r.source).label }}</span>
-              <span class="rounded-full px-2 py-0.5 text-[11px]" :class="metaOf(REGISTRATION_STATUS, r.status).cls">{{ metaOf(REGISTRATION_STATUS, r.status).label }}</span>
-              <span class="rounded-full px-2 py-0.5 text-[11px]" :class="metaOf(PAYMENT_STATUS, r.paymentStatus).cls">{{ metaOf(PAYMENT_STATUS, r.paymentStatus).label }}</span>
+              <span class="rounded-full px-2 py-0.5 text-[10.5px]" :class="metaOf(REGISTRATION_SOURCE, r.source).cls">{{ metaOf(REGISTRATION_SOURCE, r.source).label }}</span>
+              <span class="rounded-full px-2 py-0.5 text-[10.5px]" :class="metaOf(REGISTRATION_STATUS, r.status).cls">{{ metaOf(REGISTRATION_STATUS, r.status).label }}</span>
+              <span class="rounded-full px-2 py-0.5 text-[10.5px]" :class="metaOf(PAYMENT_STATUS, r.paymentStatus).cls">{{ metaOf(PAYMENT_STATUS, r.paymentStatus).label }}</span>
             </div>
           </div>
           <div class="mt-2 flex flex-wrap gap-2">
             <el-button v-if="canConfirmPay(r)" size="small" type="primary" @click="confirmPay(r)">确认收款</el-button>
-            <el-button v-if="canCheckIn(r)" size="small" @click="act(r, 'CHECK_IN')">签到</el-button>
+            <el-button v-if="canCheckIn(r)" size="small" plain @click="act(r, 'CHECK_IN')">签到</el-button>
             <el-button v-if="canSwitchSession(r)" size="small" text @click="openSwitch(r)">改时段</el-button>
-            <el-button v-if="canCancel(r)" size="small" text type="danger" @click="act(r, 'CANCEL')">取消</el-button>
+            <el-button v-if="canCancel(r)" size="small" text @click="act(r, 'CANCEL')">取消</el-button>
           </div>
         </div>
-        <div v-if="!loading && !filtered.length" class="px-3 py-12 text-center text-sm text-slate-500">没有匹配的报名</div>
+        <div v-if="!loading && !filtered.length" class="px-3.5 py-12 text-center text-[13px] text-slate-500">没有匹配的报名</div>
       </div>
     </div>
 
@@ -986,7 +991,7 @@ async function exportCsv(): Promise<void> {
           <p class="mt-1 text-slate-500">
             当前：{{ switchRow?.sessionLabel ?? switchRow?.session?.label ?? '—' }}
             · {{ shortTime(switchRow?.sessionStartAt ?? switchRow?.session?.startAt) }}
-            <span v-if="switchRow?.sessionSwitchCount" class="ml-2 text-amber-600">已改期 {{ switchRow.sessionSwitchCount }} 次</span>
+            <span v-if="switchRow?.sessionSwitchCount" class="ml-2 text-[var(--warn-2)]">已改期 {{ switchRow.sessionSwitchCount }} 次</span>
           </p>
         </div>
 
@@ -1151,7 +1156,7 @@ async function exportCsv(): Promise<void> {
               :key="m" type="button"
               class="rounded-lg border px-3 py-2 text-left text-xs transition"
               :class="manualForm.settleMode === m
-                ? 'border-blue-500 bg-blue-50 font-medium text-blue-700'
+                ? 'border-brand bg-brand-50 font-medium text-brand'
                 : 'border-slate-300 text-slate-600 hover:border-slate-400'
                 + (m === 'CREDIT' && lookup && !canCredit ? ' cursor-not-allowed opacity-40' : '')"
               :disabled="m === 'CREDIT' && !!lookup && !canCredit"
@@ -1160,7 +1165,7 @@ async function exportCsv(): Promise<void> {
               <span class="mt-0.5 block font-normal text-[11px] text-slate-500">{{ ADMIN_MANUAL_SETTLE_META[m].hint }}</span>
             </button>
           </div>
-          <p v-if="lookup && !canCredit" class="mt-1 text-xs text-amber-600">
+          <p v-if="lookup && !canCredit" class="mt-1 text-xs text-[var(--warn-2)]">
             该账号不是 VIP/SVIP，没有积分账户，只能走线下收款或免费。
           </p>
         </div>
@@ -1185,23 +1190,23 @@ async function exportCsv(): Promise<void> {
         </div>
 
         <!-- 结算预览：与自助登记确认弹窗同一口径 -->
-        <div v-if="lookup && manualUnitFee != null" class="rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs">
+        <div v-if="lookup && manualUnitFee != null" class="rounded-lg border border-slate-200 bg-[var(--surface)] px-3 py-2.5 text-xs">
           <div class="flex justify-between py-0.5"><span class="text-slate-500">单价 × 名额</span>
             <span class="text-slate-700">{{ points(manualUnitFee) }} × {{ manualForm.seats }}</span></div>
           <div class="flex justify-between py-0.5"><span class="text-slate-500">基准合计</span>
             <span class="text-slate-700">{{ points(manualGross) }}</span></div>
           <div v-if="manualDiscount > 0" class="flex justify-between py-0.5"><span class="text-slate-500">
             {{ manualForm.settleMode === 'FREE' ? '免费额度' : '优惠券减免' }}</span>
-            <span class="text-emerald-600">-{{ points(manualDiscount) }}</span></div>
+            <span class="text-[var(--ok)]">-{{ points(manualDiscount) }}</span></div>
           <div class="mt-1 flex justify-between border-t border-slate-100 pt-1.5">
             <span class="font-medium text-slate-600">
               {{ manualForm.settleMode === 'CREDIT' ? '本次扣积分' : manualForm.settleMode === 'FREE' ? '实收' : '应收金额' }}
             </span>
-            <span class="font-semibold" :class="manualForm.settleMode === 'CREDIT' ? 'text-rose-600' : 'text-slate-900'">
+            <span class="font-semibold" :class="manualForm.settleMode === 'CREDIT' ? 'text-[var(--danger-2)]' : 'text-slate-900'">
               {{ points(manualPayable) }}
             </span>
           </div>
-          <p v-if="manualBalanceGap > 0" class="mt-1 rounded bg-rose-50 px-2 py-1 text-rose-600">
+          <p v-if="manualBalanceGap > 0" class="mt-1 rounded bg-[var(--danger-soft)] px-2 py-1 text-[var(--danger-2)]">
             可用积分不足，还差 {{ points(manualBalanceGap) }}；请减少名额、改用线下收款，或先给该账号调账。
           </p>
         </div>

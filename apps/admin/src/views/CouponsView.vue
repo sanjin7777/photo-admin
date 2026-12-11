@@ -5,6 +5,7 @@
  */
 import { computed, onMounted, reactive, ref } from 'vue';
 import type { AdminCouponDto, AdminCouponIssuePayload, CouponStatus, CouponType } from '@photo/shared';
+import PageHeader from '../components/ui/PageHeader.vue';
 import { api } from '../api';
 import UserPicker from '../components/UserPicker.vue';
 import ResponsiveTable from '../components/ResponsiveTable.vue';
@@ -23,10 +24,10 @@ const statusFilter = ref('');
 const keyword = ref('');
 
 const STATUS: Readonly<Record<string, { label: string; cls: string }>> = {
-  UNUSED: { label: '未使用', cls: 'bg-emerald-50 text-emerald-700' },
+  UNUSED: { label: '未使用', cls: 'bg-[var(--ok-soft)] text-[var(--ok)]' },
   USED: { label: '已使用', cls: 'bg-slate-100 text-slate-600' },
-  EXPIRED: { label: '已过期', cls: 'bg-amber-50 text-amber-700' },
-  REVOKED: { label: '已作废', cls: 'bg-rose-50 text-rose-600' },
+  EXPIRED: { label: '已过期', cls: 'bg-[var(--warn-soft)] text-[var(--warn)]' },
+  REVOKED: { label: '已作废', cls: 'bg-[var(--danger-soft)] text-[var(--danger)]' },
 };
 const metaOf = (s: string): { label: string; cls: string } =>
   STATUS[s] ?? { label: s, cls: 'bg-slate-100 text-slate-600' };
@@ -44,13 +45,12 @@ function faceText(c: AdminCouponDto): string {
 /** 列定义：桌面表格与移动卡片共用，改列只改这一处 */
 const columns = [
   { key: 'title', label: '券名称' },
-  { key: 'face', label: '类型 / 面额' },
-  { key: 'minSpend', label: '门槛', width: 110 },
-  { key: 'holder', label: '持有人', width: 150 },
-  { key: 'status', label: '状态', width: 100 },
-  { key: 'expiresAt', label: '有效期至', width: 150 },
-  { key: 'usedAt', label: '使用时间', width: 150 },
-  { key: 'actions', label: '操作', width: 90 },
+  { key: 'face', label: '类型 / 面额', width: 128 },
+  { key: 'minSpend', label: '门槛', width: 86 },
+  { key: 'holder', label: '持有人', width: 136 },
+  { key: 'status', label: '状态', width: 90 },
+  { key: 'time', label: '有效期 / 使用', width: 132 },
+  { key: 'actions', label: '操作', width: 76 },
 ];
 
 async function load(): Promise<void> {
@@ -202,17 +202,15 @@ async function revoke(row: AdminCouponDto): Promise<void> {
 
 <template>
   <div class="space-y-4">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h1 class="text-xl font-semibold text-slate-900">优惠券</h1>
-        <p class="mt-0.5 text-xs text-slate-500">
-          券全场通用，不绑定场次；场次里关闭「允许使用优惠券」后该场新报名不可用券。每个名额最多用 1 张。
-        </p>
-      </div>
+    <PageHeader
+      eyebrow="运营 · 优惠券"
+      title="优惠券"
+      description="券全场通用，不绑定场次；场次里关闭「允许使用优惠券」后该场新报名不可用券。每个名额最多用 1 张。"
+    >
       <el-button type="primary" @click="openCreate">+ 发放优惠券</el-button>
-    </div>
+    </PageHeader>
 
-    <el-form inline class="rounded-xl border border-slate-200 bg-white p-3">
+    <el-form inline class="filterbar card px-3 py-2">
       <el-form-item label="状态">
         <el-select v-model="statusFilter" placeholder="全部状态" clearable class="!w-36" @change="search">
           <el-option label="未使用" value="UNUSED" />
@@ -226,7 +224,7 @@ async function revoke(row: AdminCouponDto): Promise<void> {
           clearable class="!w-72" @keyup.enter="search" />
       </el-form-item>
       <el-form-item>
-        <el-button type="primary" @click="search">查询</el-button>
+        <el-button @click="search">查询</el-button>
       </el-form-item>
     </el-form>
 
@@ -235,32 +233,31 @@ async function revoke(row: AdminCouponDto): Promise<void> {
       :empty-text="loading ? '加载中…' : '暂无优惠券，点击右上角「发放优惠券」创建'">
       <template #cell="{ row, column }">
         <template v-if="column.key === 'title'">
-          <p class="font-medium text-slate-900">{{ row.title }}</p>
-          <p v-if="row.note" class="max-w-[12rem] truncate text-xs text-slate-500" :title="String(row.note)">{{ row.note }}</p>
+          <p class="clamp-1 text-[13px] font-medium text-ink">{{ row.title }}</p>
+          <p v-if="row.note" class="clamp-1 text-[11.5px] text-slate-500" :title="String(row.note)">{{ row.note }}</p>
         </template>
         <template v-else-if="column.key === 'face'">
-          <span class="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{{ row.type === 'DISCOUNT' ? '折扣券' : '减免券' }}</span>
-          <span class="ml-1.5">{{ faceText(row.raw as AdminCouponDto) }}</span>
+          <p class="whitespace-nowrap text-[13px] font-medium text-ink">{{ faceText(row.raw as AdminCouponDto) }}</p>
+          <p class="text-[11px] text-slate-400">{{ row.type === 'DISCOUNT' ? '折扣券' : '减免券' }}</p>
         </template>
         <template v-else-if="column.key === 'minSpend'">
           {{ row.minSpend }}
         </template>
         <template v-else-if="column.key === 'holder'">
-          <p class="text-slate-700">{{ personLabel(String(row.userNickname ?? ''), String(row.userWechatId ?? ''), null, { withWechat: false }) }}</p>
-          <p class="text-xs text-slate-500">{{ row.userWechatId ? `微信号 ${row.userWechatId}` : '—' }}</p>
+          <p class="text-[13px] text-ink">{{ personLabel(String(row.userNickname ?? ''), String(row.userWechatId ?? ''), null, { withWechat: false }) }}</p>
+          <p class="text-[11px] text-slate-400">{{ row.userWechatId ? `@${row.userWechatId}` : '—' }}</p>
         </template>
         <template v-else-if="column.key === 'status'">
-          <span class="rounded-full px-2 py-0.5 text-xs" :class="metaOf(String(row.status)).cls">{{ metaOf(String(row.status)).label }}</span>
+          <span class="chip" :class="metaOf(String(row.status)).cls">{{ metaOf(String(row.status)).label }}</span>
         </template>
-        <template v-else-if="column.key === 'expiresAt'">
-          {{ row.expiresAtText }}
-        </template>
-        <template v-else-if="column.key === 'usedAt'">
-          {{ row.usedAtText }}
+        <template v-else-if="column.key === 'time'">
+          <p class="text-[12.5px] text-ink-2">{{ row.expiresAtText }}</p>
+          <p v-if="row.usedAt" class="text-[11px] text-slate-400">已用 {{ row.usedAtText }}</p>
+          <p v-else class="text-[11px] text-slate-300">未使用</p>
         </template>
         <template v-else-if="column.key === 'actions'">
-          <button v-if="row.status === 'UNUSED'" class="text-xs text-rose-600 hover:underline" @click="revoke(row.raw as AdminCouponDto)">作废</button>
-          <span v-else class="text-xs text-slate-300">—</span>
+          <el-button v-if="row.status === 'UNUSED'" link type="danger" size="small" @click="revoke(row.raw as AdminCouponDto)">作废</el-button>
+          <span v-else class="text-[12px] text-slate-300">—</span>
         </template>
       </template>
       <!-- 移动端卡片：券名 + 面额 + 持有人 + 有效期，状态徽章贴右上 -->
@@ -280,11 +277,11 @@ async function revoke(row: AdminCouponDto): Promise<void> {
                 <span v-if="row.usedAt"> · 已用于 {{ row.usedAtText }}</span>
               </p>
             </div>
-            <span class="shrink-0 rounded-full px-2 py-0.5 text-xs" :class="metaOf(String(row.status)).cls">{{ metaOf(String(row.status)).label }}</span>
+            <span class="chip shrink-0" :class="metaOf(String(row.status)).cls">{{ metaOf(String(row.status)).label }}</span>
           </div>
           <div class="mt-2">
-            <button v-if="row.status === 'UNUSED'" class="text-xs text-rose-600 hover:underline" @click="revoke(row.raw as AdminCouponDto)">作废</button>
-            <span v-else class="text-xs text-slate-300">—</span>
+            <el-button v-if="row.status === 'UNUSED'" link type="danger" size="small" @click="revoke(row.raw as AdminCouponDto)">作废该券</el-button>
+            <span v-else class="text-[12px] text-slate-300">—</span>
           </div>
         </div>
       </template>

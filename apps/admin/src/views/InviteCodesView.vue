@@ -6,6 +6,7 @@
  */
 import { computed, onMounted, reactive, ref } from 'vue';
 import type { InviteCodeCreatePayload, InviteCodeDto } from '@photo/shared';
+import PageHeader from '../components/ui/PageHeader.vue';
 import { api } from '../api';
 import ResponsiveTable from '../components/ResponsiveTable.vue';
 import AppPagination from '../components/AppPagination.vue';
@@ -23,9 +24,9 @@ const statusFilter = ref('');
 const keyword = ref('');
 
 const STATUS: Readonly<Record<string, { label: string; cls: string }>> = {
-  UNUSED: { label: '未使用', cls: 'bg-emerald-50 text-emerald-700' },
+  UNUSED: { label: '未使用', cls: 'bg-[var(--ok-soft)] text-[var(--ok)]' },
   USED: { label: '已使用', cls: 'bg-slate-100 text-slate-600' },
-  REVOKED: { label: '已作废', cls: 'bg-rose-50 text-rose-600' },
+  REVOKED: { label: '已作废', cls: 'bg-[var(--danger-soft)] text-[var(--danger)]' },
 };
 const metaOf = (s: string): { label: string; cls: string } =>
   STATUS[s] ?? { label: s, cls: 'bg-slate-100 text-slate-600' };
@@ -35,14 +36,14 @@ const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize.va
 
 /** 列定义：桌面表格与移动卡片共用 */
 const columns = [
-  { key: 'code', label: '邀请码', width: 150 },
-  { key: 'status', label: '状态', width: 100 },
-  { key: 'createdBy', label: '生成人', width: 130 },
-  { key: 'usedBy', label: '使用人', width: 130 },
-  { key: 'usedAt', label: '使用时间', width: 160 },
-  { key: 'expiresAt', label: '有效期至', width: 160 },
-  { key: 'note', label: '备注', width: 160 },
-  { key: 'actions', label: '操作', width: 100 },
+  { key: 'code', label: '邀请码', width: 132 },
+  { key: 'status', label: '状态', width: 84 },
+  { key: 'createdBy', label: '生成人', width: 118 },
+  { key: 'usedBy', label: '使用人', width: 144 },
+  { key: 'usedAt', label: '使用时间', width: 146 },
+  { key: 'expiresAt', label: '有效期至', width: 100 },
+  { key: 'note', label: '备注', width: 90 },
+  { key: 'actions', label: '操作', width: 86 },
 ];
 
 /**
@@ -58,8 +59,8 @@ const rows = computed(() => list.value.map((c) => ({
   usedByWechatId: c.usedByWechatId,
   note: c.note,
   // 生成人/使用人一律昵称优先：微信号是用户自起的英文串，运营认不出是谁
-  createdBy: personLabel(c.createdByNickname, c.createdByWechatId),
-  usedBy: personLabel(c.usedByNickname, c.usedByWechatId),
+  createdBy: personLabel(c.createdByNickname, c.createdByWechatId, undefined, { withWechat: false }),
+  usedBy: c.usedByWechatId ? personLabel(c.usedByNickname, c.usedByWechatId, undefined, { withWechat: false }) : '—',
   usedAt: fmt(c.usedAt),
   expiresAt: fmt(c.expiresAt),
   usedAtText: fmt(c.usedAt),
@@ -176,16 +177,16 @@ async function revoke(row: InviteCodeDto): Promise<void> {
 <template>
   <div class="space-y-4">
     <!-- 标题栏 -->
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h1 class="text-xl font-semibold text-slate-900">邀请码</h1>
-        <p class="mt-0.5 text-xs text-slate-500">用户需凭邀请码注册，一个邀请码仅可使用一次；用户管理里可查看每个新用户的来源邀请码。</p>
-      </div>
+    <PageHeader
+      eyebrow="运营 · 邀请码"
+      title="邀请码"
+      description="用户需凭邀请码注册，一个邀请码仅可使用一次；用户管理里可查看每个新用户的来源邀请码。"
+    >
       <el-button type="primary" @click="openCreate">+ 生成邀请码</el-button>
-    </div>
+    </PageHeader>
 
     <!-- 筛选 -->
-    <el-form inline class="rounded-xl border border-slate-200 bg-white p-3">
+    <el-form inline class="filterbar card px-3 py-2">
       <el-form-item label="状态">
         <el-select v-model="statusFilter" placeholder="全部状态" clearable class="!w-36" @change="search">
           <el-option label="未使用" value="UNUSED" />
@@ -198,7 +199,7 @@ async function revoke(row: InviteCodeDto): Promise<void> {
           clearable class="!w-72" @keyup.enter="search" />
       </el-form-item>
       <el-form-item>
-        <el-button type="primary" @click="search">查询</el-button>
+        <el-button @click="search">查询</el-button>
       </el-form-item>
     </el-form>
 
@@ -207,15 +208,23 @@ async function revoke(row: InviteCodeDto): Promise<void> {
       :empty-text="loading ? '加载中…' : '暂无邀请码，点击右上角「生成邀请码」创建'">
       <template #cell="{ row, column }">
         <template v-if="column.key === 'code'">
-          <span class="font-mono font-medium tracking-wider text-slate-900">{{ row.code }}</span>
+          <span class="font-mono text-[12.5px] font-medium tracking-[0.08em] text-ink">{{ row.code }}</span>
         </template>
         <template v-else-if="column.key === 'status'">
-          <span class="rounded-full px-2 py-0.5 text-xs" :class="metaOf(String(row.status)).cls">{{ metaOf(String(row.status)).label }}</span>
+          <span class="chip" :class="metaOf(String(row.status)).cls">{{ metaOf(String(row.status)).label }}</span>
+        </template>
+        <template v-else-if="column.key === 'createdBy'">
+          <p class="text-[13px] text-ink">{{ row.createdBy }}</p>
+          <p class="text-[11px] text-slate-400">@{{ row.createdByWechatId || '—' }}</p>
+        </template>
+        <template v-else-if="column.key === 'usedBy'">
+          <p class="text-[13px] text-ink">{{ row.usedBy }}</p>
+          <p class="text-[11px] text-slate-400">@{{ row.usedByWechatId || '—' }}</p>
         </template>
         <template v-else-if="column.key === 'actions'">
-          <div class="flex justify-end gap-2 md:justify-start">
-            <button class="text-xs text-blue-600 hover:underline" @click="copy(String(row.code))">复制</button>
-            <button v-if="row.status === 'UNUSED'" class="text-xs text-rose-600 hover:underline" @click="revoke(row.raw as InviteCodeDto)">作废</button>
+          <div class="flex justify-end gap-1 md:justify-start">
+            <el-button link size="small" @click="copy(String(row.code))">复制</el-button>
+            <el-button v-if="row.status === 'UNUSED'" link type="danger" size="small" @click="revoke(row.raw as InviteCodeDto)">作废</el-button>
           </div>
         </template>
       </template>
@@ -224,7 +233,7 @@ async function revoke(row: InviteCodeDto): Promise<void> {
         <div class="card p-3">
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0">
-              <p class="font-mono text-base font-semibold tracking-widest text-slate-900">{{ row.code }}</p>
+              <p class="font-mono text-[15px] font-semibold tracking-[0.1em] text-ink">{{ row.code }}</p>
               <p class="mt-0.5 text-xs text-slate-600">
                 生成人 {{ row.createdBy }}
                 <span v-if="row.usedBy !== '—'"> · 使用人 {{ row.usedBy }}</span>
@@ -235,11 +244,11 @@ async function revoke(row: InviteCodeDto): Promise<void> {
               </p>
               <p v-if="row.note" class="mt-0.5 text-xs text-slate-500">{{ row.note }}</p>
             </div>
-            <span class="shrink-0 rounded-full px-2 py-0.5 text-xs" :class="metaOf(String(row.status)).cls">{{ metaOf(String(row.status)).label }}</span>
+            <span class="chip shrink-0" :class="metaOf(String(row.status)).cls">{{ metaOf(String(row.status)).label }}</span>
           </div>
-          <div class="mt-2 flex gap-4">
-            <button class="text-xs text-blue-600 hover:underline" @click="copy(String(row.code))">复制</button>
-            <button v-if="row.status === 'UNUSED'" class="text-xs text-rose-600 hover:underline" @click="revoke(row.raw as InviteCodeDto)">作废</button>
+          <div class="mt-2 flex gap-3">
+            <el-button link size="small" @click="copy(String(row.code))">复制邀请码</el-button>
+            <el-button v-if="row.status === 'UNUSED'" link type="danger" size="small" @click="revoke(row.raw as InviteCodeDto)">作废</el-button>
           </div>
         </div>
       </template>
@@ -275,10 +284,10 @@ async function revoke(row: InviteCodeDto): Promise<void> {
       </el-form>
 
       <!-- 生成结果：明文只在这里展示一次 -->
-      <div v-if="created.length" class="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+      <div v-if="created.length" class="rounded-xl border border-[var(--ok-soft)] bg-[var(--ok-soft)] p-3">
         <div class="flex items-center justify-between">
-          <p class="text-xs font-medium text-emerald-800">本次生成 {{ created.length }} 个，请复制后交给用户</p>
-          <el-button link type="primary" size="small" @click="copy(created.join('\n'))">复制全部</el-button>
+          <p class="text-xs font-medium text-[var(--ok)]">本次生成 {{ created.length }} 个，请复制后交给用户</p>
+          <el-button link size="small" @click="copy(created.join('\n'))">复制全部</el-button>
         </div>
         <div class="mt-2 flex flex-wrap gap-1.5">
           <el-tag v-for="code in created" :key="code" type="success" effect="plain"

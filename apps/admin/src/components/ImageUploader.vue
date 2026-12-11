@@ -132,22 +132,22 @@ function moveFirst(index: number): void {
         <span v-if="i === 0"
           class="absolute left-1 top-1 rounded bg-slate-900/70 px-1.5 py-0.5 text-[11px] text-white">封面</span>
         <div class="absolute inset-x-0 bottom-0 flex translate-y-full justify-between bg-slate-900/70 px-1 py-1 transition group-hover:translate-y-0">
-          <button type="button" class="rounded px-1 text-[11px] text-white hover:bg-white/20"
+          <button type="button" class="rounded px-1 text-[11px] text-white hover:bg-[var(--surface)]/20"
             :disabled="i === 0" @click="moveFirst(i)">设为封面</button>
-          <button type="button" class="rounded px-1 text-[11px] text-rose-200 hover:bg-white/20" @click="remove(i)">删除</button>
+          <button type="button" class="rounded px-1 text-[11px] text-[var(--danger)] hover:bg-[var(--surface)]/20" @click="remove(i)">删除</button>
         </div>
       </div>
 
       <!-- 上传中占位 -->
       <div v-for="n in uploading" :key="`u${n}`"
-        class="flex h-24 w-24 items-center justify-center rounded-lg border border-dashed border-blue-300 bg-blue-50 text-xs text-blue-600">
+        class="flex h-24 w-24 items-center justify-center rounded-lg border border-dashed border-[var(--info-line)] bg-[var(--info-soft)] text-xs text-[var(--info)]">
         上传中…
       </div>
 
       <!-- 添加入口 -->
       <button v-if="images().length + uploading < max" type="button"
         class="flex h-24 w-24 flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed text-xs transition"
-        :class="dragOver ? 'border-blue-400 bg-blue-50 text-blue-600' : 'border-slate-300 bg-slate-50 text-slate-500 hover:border-blue-400 hover:text-blue-600'"
+        :class="dragOver ? 'border-[var(--info-line)] bg-[var(--info-soft)] text-[var(--info)]' : 'border-slate-300 bg-slate-50 text-slate-500 hover:border-[var(--info-line)] hover:text-[var(--info)]'"
         @click="fileInput?.click()"
         @dragover.prevent="dragOver = true" @dragleave.prevent="dragOver = false" @drop.prevent="onDrop">
         <span class="text-xl leading-none">+</span>
@@ -160,6 +160,6 @@ function moveFirst(index: number): void {
     <p class="mt-1.5 text-xs text-slate-500">
       JPG / PNG / WebP，原图 ≤10MB（会自动压缩到 5MB 以内），最多 {{ max }} 张；可拖拽或 Ctrl+V 粘贴。<span v-if="images().length">{{ coverHint }}</span>
     </p>
-    <p v-if="errorText" class="mt-1 text-xs text-rose-600">{{ errorText }}</p>
+    <p v-if="errorText" class="mt-1 text-xs text-[var(--danger)]">{{ errorText }}</p>
   </div>
 </template>

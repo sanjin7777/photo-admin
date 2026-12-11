@@ -5,6 +5,7 @@
  * 菜单本身也要求 admin:audit:read，所以普通管理员根本进不来；页内再按能力过滤，防止以后放宽菜单后越权。
  */
 import { computed, onMounted, ref } from 'vue';
+import PageHeader from '../components/ui/PageHeader.vue';
 import { api } from '../api';
 import { useSessionStore } from '../stores/session';
 import { useUiStore } from '../stores/ui';
@@ -113,17 +114,16 @@ async function exportCsv(target: string): Promise<void> {
 
 <template>
   <section>
-    <div class="mb-4">
-      <h1 class="text-xl font-semibold text-slate-900">权限与治理</h1>
-      <p class="mt-1 text-sm text-slate-500">
-        系统维护功能。审计日志记录全站写操作；权限日志记录会员授予/撤销与角色变更；导出走字段白名单。
-      </p>
-    </div>
+    <PageHeader
+      eyebrow="系统 · 治理"
+      title="权限与治理"
+      description="系统维护功能。审计日志记录全站写操作；权限日志记录会员授予/撤销与角色变更；导出走字段白名单。"
+    />
 
     <el-tabs v-model="tab">
       <el-tab-pane v-for="t in tabs" :key="t.name" :label="t.label" :name="t.name">
         <div v-if="t.name === 'audit'">
-          <el-form inline class="mb-3 rounded-xl border border-slate-200 bg-white p-3">
+          <el-form inline class="mb-3 filterbar card px-3 py-2">
             <el-form-item label="动作">
               <el-select v-model="auditAction" placeholder="全部动作" clearable class="!w-44" @change="load">
                 <el-option v-for="(label, key) in AUDIT_ACTION" :key="key" :label="label" :value="key" />
@@ -134,46 +134,46 @@ async function exportCsv(target: string): Promise<void> {
                 clearable class="!w-72" @keyup.enter="load" />
             </el-form-item>
             <el-form-item>
-              <el-button type="primary" @click="load">查询</el-button>
+              <el-button @click="load">查询</el-button>
             </el-form-item>
             <el-form-item>
-              <span class="text-xs text-slate-500">共 {{ auditTotal }} 条（显示最近 100 条）</span>
+              <span class="kicker">共 {{ auditTotal }} 条 · 仅显示最近 100 条</span>
             </el-form-item>
           </el-form>
           <ResponsiveTable :rows="auditRows" :columns="columns" />
         </div>
         <div v-else-if="t.name === 'permissions'">
-          <el-form inline class="mb-3 rounded-xl border border-slate-200 bg-white p-3">
+          <el-form inline class="mb-3 filterbar card px-3 py-2">
             <el-form-item label="关键词">
               <el-input v-model="permissionKeyword" placeholder="操作人 / 被授予人微信号"
                 clearable class="!w-72" @keyup.enter="load" />
             </el-form-item>
             <el-form-item>
-              <el-button type="primary" @click="load">查询</el-button>
+              <el-button @click="load">查询</el-button>
             </el-form-item>
             <el-form-item>
-              <span class="text-xs text-slate-500">共 {{ permissionTotal }} 条（显示最近 100 条）</span>
+              <span class="kicker">共 {{ permissionTotal }} 条 · 仅显示最近 100 条</span>
             </el-form-item>
           </el-form>
           <ResponsiveTable :rows="permissionRows" :columns="columns" />
         </div>
-        <div v-else class="max-w-xl space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+        <div v-else class="max-w-xl space-y-3 card p-4">
           <p class="text-sm text-slate-700">
             导出走字段白名单，不含手机号、邮箱、联系方式与审计明细；每次导出写审计日志。
           </p>
           <div class="grid gap-2 sm:grid-cols-2">
             <button v-for="t2 in EXPORT_TARGETS" :key="t2.target" type="button"
-              class="rounded-lg border border-slate-300 px-3 py-2 text-left transition hover:border-blue-400 hover:bg-blue-50/40"
+              class="rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-3 py-2.5 text-left transition hover:border-ink hover:bg-[var(--surface-2)]"
               @click="exportCsv(t2.target)">
-              <span class="block text-sm text-slate-800">{{ t2.label }}</span>
-              <span class="mt-0.5 block text-xs text-slate-500">{{ t2.hint }}</span>
+              <span class="block text-[13px] text-ink">{{ t2.label }}</span>
+              <span class="mt-0.5 block text-[11.5px] text-[var(--fg-4)]">{{ t2.hint }}</span>
             </button>
           </div>
         </div>
       </el-tab-pane>
     </el-tabs>
 
-    <p v-if="!tabs.length" class="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
+    <p v-if="!tabs.length" class="card border-dashed p-8 text-center text-[13px] text-[var(--fg-4)]">
       当前账号没有审计、权限日志或导出的权限，请联系系统维护人员。
     </p>
   </section>

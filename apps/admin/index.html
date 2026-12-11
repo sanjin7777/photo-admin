@@ -1,13 +1,33 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="paper" data-mode="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <link rel="icon" type="image/jpeg" href="/logo.jpg" />
     <link rel="apple-touch-icon" href="/logo.jpg" />
-    <meta name="theme-color" content="#FADCD1" />
+    <meta name="theme-color" content="#FAF9F7" />
     <meta name="robots" content="noindex,nofollow,noarchive" />
     <title>猫爪社摄影会 · 管理后台</title>
+    <script>
+      // 首屏防闪白：在样式表加载前就把主题/明暗落到 <html> 上。
+      // 逻辑与 src/stores/appearance.ts 保持一致，改动请两边同步。
+      (function () {
+        try {
+          var theme = localStorage.getItem('catpaw.admin.theme');
+          if (theme !== 'paper' && theme !== 'azure') theme = 'paper';
+          var mode = localStorage.getItem('catpaw.admin.mode');
+          if (mode !== 'light' && mode !== 'dark' && mode !== 'system') mode = 'light';
+          var dark = mode === 'dark' || (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var root = document.documentElement;
+          root.dataset.theme = theme;
+          root.dataset.mode = dark ? 'dark' : 'light';
+          root.classList.toggle('dark', dark);
+          root.style.colorScheme = dark ? 'dark' : 'light';
+        } catch (e) {
+          /* localStorage 不可用时保持默认纸面日间 */
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="app"></div>

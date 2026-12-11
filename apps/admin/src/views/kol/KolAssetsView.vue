@@ -159,26 +159,26 @@ onMounted(async () => {
   <div>
     <div class="mb-4 flex flex-wrap items-start justify-between gap-3">
       <div>
-        <h1 class="text-lg font-semibold text-slate-900">资产库</h1>
+        <h1 class="page-title">资产库</h1>
         <p class="mt-1 text-xs text-slate-500">置换 / 费用+产品 / 电子卡商单换回来的实物。标价是估值，只有「已售 + 实际卖出价」才算落袋。</p>
       </div>
       <el-button type="primary" @click="openCreate">+ 登记资产</el-button>
     </div>
 
     <div class="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-      <div class="rounded-xl border border-slate-200 bg-white px-4 py-3">
+      <div class="rounded-xl border border-slate-200 bg-[var(--surface)] px-4 py-3">
         <p class="text-xs text-slate-500">本页资产</p>
         <p class="mt-1 text-lg font-semibold text-slate-900">{{ list.length }} 件</p>
       </div>
-      <div class="rounded-xl border border-slate-200 bg-white px-4 py-3">
+      <div class="rounded-xl border border-slate-200 bg-[var(--surface)] px-4 py-3">
         <p class="text-xs text-slate-500">标价合计</p>
         <p class="mt-1 text-lg font-semibold text-slate-900">{{ money(totalValue) }}</p>
       </div>
-      <div class="rounded-xl border border-slate-200 bg-white px-4 py-3">
+      <div class="rounded-xl border border-slate-200 bg-[var(--surface)] px-4 py-3">
         <p class="text-xs text-slate-500">已售 {{ doneCount }} 件，实收</p>
-        <p class="mt-1 text-lg font-semibold text-emerald-600">{{ money(soldValue) }}</p>
+        <p class="mt-1 text-lg font-semibold text-[var(--ok)]">{{ money(soldValue) }}</p>
       </div>
-      <div class="rounded-xl border border-slate-200 bg-white px-4 py-3">
+      <div class="rounded-xl border border-slate-200 bg-[var(--surface)] px-4 py-3">
         <p class="text-xs text-slate-500">共</p>
         <p class="mt-1 text-lg font-semibold text-slate-900">{{ total }} 件</p>
       </div>
@@ -193,7 +193,7 @@ onMounted(async () => {
     </div>
 
     <div v-loading="loading" class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-      <div v-for="a in list" :key="a.id" class="overflow-hidden rounded-xl border border-slate-200 bg-white">
+      <div v-for="a in list" :key="a.id" class="overflow-hidden rounded-xl border border-slate-200 bg-[var(--surface)]">
         <div class="h-36 bg-slate-100">
           <img v-if="a.imageUrls[0]" :src="a.imageUrls[0]" :alt="a.productName" class="h-full w-full object-cover" />
           <div v-else class="flex h-full items-center justify-center text-xs text-slate-400">无图</div>

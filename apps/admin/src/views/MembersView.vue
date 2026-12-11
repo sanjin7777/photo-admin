@@ -5,6 +5,8 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import type { AdminUserListItemDto, AssignableBackendRole, MemberImportPreviewDto, MemberImportResultDto } from '@photo/shared';
 import { adminCreateUserSchema, ASSIGNABLE_BACKEND_ROLES, BACKEND_ROLE_META, labelsOf } from '@photo/shared';
+import PageHeader from '../components/ui/PageHeader.vue';
+import EmptyState from '../components/ui/EmptyState.vue';
 import { api } from '../api';
 import { useUiStore } from '../stores/ui';
 import { useSessionStore } from '../stores/session';
@@ -23,6 +25,14 @@ const levelFilter = ref('');
 const page = ref(1);
 const pageSize = ref(20);
 const total = ref(0);
+/** 到期日：null 表示无到期；2100 年以后视为「长期」 */
+function expireText(v: string | null | undefined): string {
+  if (!v) return '—';
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return '—';
+  if (d.getFullYear() >= 2100) return '长期';
+  return d.toLocaleDateString('zh-CN');
+}
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)));
 
 const levelMeta = MEMBER_LEVEL;
@@ -300,9 +310,9 @@ const strict = ref(false);
 const importableRows = computed(() => preview.value?.rows.filter((r) => r.status !== 'ERROR') ?? []);
 
 const rowStatus: Record<string, { label: string; cls: string }> = {
-  OK: { label: '可导入', cls: 'bg-emerald-50 text-emerald-700' },
-  WARN: { label: '有提示', cls: 'bg-amber-50 text-amber-700' },
-  ERROR: { label: '不可导入', cls: 'bg-rose-50 text-rose-700' },
+  OK: { label: '可导入', cls: 'bg-[var(--ok-soft)] text-[var(--ok)]' },
+  WARN: { label: '有提示', cls: 'bg-[var(--warn-soft)] text-[var(--warn)]' },
+  ERROR: { label: '不可导入', cls: 'bg-[var(--danger-soft)] text-[var(--danger)]' },
 };
 
 function openImport(): void {
@@ -399,21 +409,17 @@ async function downloadTemplate(): Promise<void> {
 
 <template>
   <section>
-    <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <h1 class="text-xl font-semibold text-slate-900">用户管理</h1>
-        <p class="mt-1 text-sm text-slate-500">
-          所有注册用户都在这里。普通用户没有积分，会员（VIP / SVIP）才有积分账户；「邀请码」一列显示该用户的注册来源。
-        </p>
-      </div>
-      <div class="flex gap-2">
-        <el-button @click="downloadTemplate">下载模板</el-button>
-        <el-button @click="openImport">批量导入</el-button>
-        <el-button type="primary" @click="openCreate">+ 新增用户</el-button>
-      </div>
-    </div>
+    <PageHeader
+      eyebrow="运营 · 用户"
+      title="用户管理"
+      description="所有注册用户都在这里。普通用户没有积分，会员（VIP / SVIP）才有积分账户；「邀请码」一列显示该用户的注册来源。"
+    >
+      <el-button @click="downloadTemplate">下载模板</el-button>
+      <el-button @click="openImport">批量导入</el-button>
+      <el-button type="primary" @click="openCreate">+ 新增用户</el-button>
+    </PageHeader>
 
-    <div class="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3">
+    <div class="mb-3 flex flex-wrap items-center gap-2 card p-3">
       <el-input v-model="keyword" placeholder="搜索微信号或昵称" clearable class="!w-60" @keyup.enter="search" />
       <el-select v-model="levelFilter" placeholder="全部等级" clearable class="!w-36" @change="search">
         <el-option label="普通用户" value="NONE" />
@@ -424,68 +430,64 @@ async function downloadTemplate(): Promise<void> {
       <span class="ml-auto text-xs text-slate-500">共 {{ total }} 人</span>
     </div>
 
-    <div class="overflow-hidden rounded-xl border border-slate-200 bg-white">
-      <table class="hidden w-full text-left text-sm md:table">
-        <thead class="bg-slate-50 text-xs text-slate-500">
+    <div class="overflow-hidden card">
+      <table class="dt hidden md:table">
+        <thead>
           <tr>
-            <th class="px-3 py-2.5 font-medium">昵称</th>
-            <th class="px-3 py-2.5 font-medium">微信号</th>
-            <th class="px-3 py-2.5 font-medium">等级</th>
-            <th class="px-3 py-2.5 font-medium">到期</th>
-            <th class="px-3 py-2.5 font-medium">积分</th>
-            <th class="px-3 py-2.5 font-medium">累计赠送</th>
-            <th class="px-3 py-2.5 font-medium">后台角色</th>
-            <th class="px-3 py-2.5 font-medium">邀请码</th>
-            <th class="px-3 py-2.5 font-medium">注册时间</th>
-            <th class="px-3 py-2.5 text-right font-medium">操作</th>
+            <th style="width: 196px">用户</th>
+            <th style="width: 84px">等级</th>
+            <th style="width: 96px">到期</th>
+            <th style="width: 92px">积分</th>
+            <th style="width: 92px">后台角色</th>
+            <th style="width: 120px">邀请码</th>
+            <th style="width: 108px">注册</th>
+            <th class="text-right" style="width: 164px">操作</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="u in list" :key="u.id" class="border-t border-slate-100 hover:bg-slate-50/60">
-            <td class="px-3 py-2.5 font-medium text-slate-900">
-              {{ u.nickname || '—' }}
-              <span v-if="u.status === 'FROZEN'" class="ml-1 rounded-full bg-rose-50 px-1.5 py-0.5 text-[11px] text-rose-600">已冻结</span>
+          <tr v-for="u in list" :key="u.id">
+            <td>
+              <p class="flex items-center gap-1.5">
+                <span class="clamp-1 font-medium text-ink">{{ u.nickname || '—' }}</span>
+                <span v-if="u.status === 'FROZEN'" class="chip shrink-0 bg-[var(--danger-soft)] text-[var(--danger-2)]">已冻结</span>
+              </p>
+              <p class="mt-0.5 text-[11.5px] text-slate-400">{{ u.wechatId ? '@' + u.wechatId : '—' }}</p>
             </td>
-            <td class="px-3 py-2.5 font-mono text-xs text-slate-600">{{ u.wechatId }}</td>
-            <td class="px-3 py-2.5">
-              <span class="rounded-full px-2 py-0.5 text-xs" :class="metaOf(levelMeta, u.level).cls">
-                {{ metaOf(levelMeta, u.level).label }}
-              </span>
+            <td><span class="chip" :class="metaOf(levelMeta, u.level).cls">{{ metaOf(levelMeta, u.level).label }}</span></td>
+            <td class="whitespace-nowrap text-[12px] text-ink-2">{{ expireText(u.levelExpireAt) }}</td>
+            <td>
+              <p class="text-[13px] text-ink">{{ u.balanceCent == null ? '—' : points(u.balanceCent) }}</p>
+              <p v-if="u.bonusGrantedCent > 0" class="text-[11px] text-slate-400">赠 {{ points(u.bonusGrantedCent) }}</p>
             </td>
-            <td class="px-3 py-2.5 text-xs text-slate-500">{{ u.levelExpireAt ? new Date(u.levelExpireAt).toLocaleDateString('zh-CN') : '—' }}</td>
-            <td class="px-3 py-2.5 text-slate-700">{{ u.balanceCent == null ? '—' : points(u.balanceCent) }}</td>
-            <td class="px-3 py-2.5 text-slate-500">{{ u.bonusGrantedCent > 0 ? points(u.bonusGrantedCent) : '—' }}</td>
-            <td class="px-3 py-2.5 text-xs text-slate-500">{{ labelsOf(u.roles) }}</td>
-            <td class="px-3 py-2.5 font-mono text-xs tracking-wide text-slate-600" :title="u.invitedByCode ?? ''">
-              {{ u.invitedByCode ?? '—' }}
-            </td>
-            <td class="px-3 py-2.5 text-xs text-slate-500">{{ shortTime(u.createdAt) }}</td>
-            <td class="px-3 py-2.5 text-right whitespace-nowrap">
-              <el-button size="small" @click="openEditUser(u)">编辑</el-button>
-              <el-button size="small" @click="openGrant(u)">{{ u.level === 'NONE' ? '授予' : '续期' }}</el-button>
-              <el-button v-if="canResetPassword(u)" size="small" :loading="resettingId === u.id" @click="resetPassword(u)">重置密码</el-button>
+            <td class="text-[12px] text-ink-2">{{ labelsOf(u.roles) }}</td>
+            <td><span class="font-mono text-[11.5px] tracking-[0.06em] text-slate-500">{{ u.invitedByCode ?? '—' }}</span></td>
+            <td class="whitespace-nowrap text-[12px] text-slate-500">{{ shortTime(u.createdAt) }}</td>
+            <td class="whitespace-nowrap text-right">
+              <el-button link type="primary" size="small" @click="openEditUser(u)">编辑</el-button>
+              <el-button link type="primary" size="small" @click="openGrant(u)">{{ u.level === 'NONE' ? '授予' : '续期' }}</el-button>
+              <el-button v-if="canResetPassword(u)" link size="small" :loading="resettingId === u.id" @click="resetPassword(u)">重置密码</el-button>
             </td>
           </tr>
           <tr v-if="!loading && !list.length">
-            <td colspan="10" class="px-3 py-14 text-center">
-              <p class="text-sm text-slate-600">没有匹配的用户</p>
-              <p class="mt-1 text-xs text-slate-500">可以清空筛选条件，或用「批量导入」把现有会员导进来</p>
+            <td colspan="8" class="!py-10">
+              <EmptyState icon="users" title="没有匹配的用户"
+                description="可以清空筛选条件，或用「批量导入」把现有会员导进来。" />
             </td>
           </tr>
         </tbody>
       </table>
 
-      <div class="divide-y divide-slate-100 md:hidden">
+      <div class="divide-y divide-line md:hidden">
         <div v-for="u in list" :key="u.id" class="p-3">
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0">
               <p class="clamp-1 font-medium text-slate-900">{{ u.nickname || '—' }}</p>
               <p class="mt-0.5 font-mono text-xs text-slate-500">
                 {{ u.wechatId }}
-                <span v-if="u.status === 'FROZEN'" class="ml-1 rounded-full bg-rose-50 px-1.5 py-0.5 text-[11px] text-rose-600">已冻结</span>
+                <span v-if="u.status === 'FROZEN'" class="ml-1 rounded-full bg-[var(--danger-soft)] px-1.5 py-0.5 text-[11px] text-[var(--danger)]">已冻结</span>
               </p>
             </div>
-            <span class="shrink-0 rounded-full px-2 py-0.5 text-[11px]" :class="metaOf(levelMeta, u.level).cls">{{ metaOf(levelMeta, u.level).label }}</span>
+            <span class="chip shrink-0" :class="metaOf(levelMeta, u.level).cls">{{ metaOf(levelMeta, u.level).label }}</span>
           </div>
           <p class="mt-1 text-xs text-slate-500">
             积分 {{ u.balanceCent == null ? '—' : points(u.balanceCent) }}
@@ -493,9 +495,11 @@ async function downloadTemplate(): Promise<void> {
             <span v-if="u.levelExpireAt"> · 至 {{ new Date(u.levelExpireAt).toLocaleDateString('zh-CN') }}</span>
           </p>
           <p class="mt-0.5 text-xs text-slate-500">邀请码 {{ u.invitedByCode ?? '—' }}</p>
-          <el-button size="small" class="mt-2" @click="openEditUser(u)">编辑</el-button>
-          <el-button size="small" class="mt-2" @click="openGrant(u)">授予 / 续期</el-button>
-          <el-button v-if="canResetPassword(u)" size="small" class="mt-2" :loading="resettingId === u.id" @click="resetPassword(u)">重置密码</el-button>
+          <div class="mt-2 flex gap-3">
+            <el-button link type="primary" size="small" @click="openEditUser(u)">编辑资料</el-button>
+            <el-button link type="primary" size="small" @click="openGrant(u)">授予 / 续期</el-button>
+            <el-button v-if="canResetPassword(u)" link size="small" :loading="resettingId === u.id" @click="resetPassword(u)">重置密码</el-button>
+          </div>
         </div>
         <div v-if="!loading && !list.length" class="px-3 py-12 text-center text-sm text-slate-500">没有匹配的用户</div>
       </div>
@@ -560,7 +564,7 @@ async function downloadTemplate(): Promise<void> {
     <!-- 新增用户弹窗 -->
     <el-dialog v-model="createOpen" title="新增用户" width="min(620px, 94vw)" top="8vh" destroy-on-close>
       <div class="max-h-[64vh] space-y-4 overflow-y-auto pr-1">
-        <section class="rounded-xl border border-slate-200 p-4">
+        <section class="card p-4">
           <h4 class="mb-3 text-sm font-semibold text-slate-900">账号信息</h4>
           <el-form label-width="96px" label-position="left">
             <el-form-item label="微信号" required>
@@ -576,7 +580,7 @@ async function downloadTemplate(): Promise<void> {
           </el-form>
         </section>
 
-        <section class="rounded-xl border border-slate-200 p-4">
+        <section class="card p-4">
           <h4 class="mb-3 text-sm font-semibold text-slate-900">会员与积分</h4>
           <el-form label-width="96px" label-position="left">
             <el-form-item label="会员等级">
@@ -603,14 +607,14 @@ async function downloadTemplate(): Promise<void> {
             title="普通用户没有积分账户，登记后由运营确认名额。需要积分请选 VIP / SVIP。" />
         </section>
 
-        <section class="rounded-xl border border-slate-200 p-4">
+        <section class="card p-4">
           <h4 class="mb-1 text-sm font-semibold text-slate-900">后台角色</h4>
           <p class="mb-3 text-xs text-slate-500">不选则该用户只能使用前台；系统维护角色不在后台授予。</p>
           <div class="flex flex-wrap gap-2">
             <button v-for="r in roleOptions" :key="r.value" type="button"
               class="rounded-lg border px-3 py-1.5 text-xs transition"
               :class="createForm.roles.includes(r.value)
-                ? 'border-blue-500 bg-blue-50 font-medium text-blue-700'
+                ? 'border-[var(--info)] bg-[var(--info-soft)] font-medium text-[var(--info)]'
                 : 'border-slate-300 text-slate-600 hover:border-slate-400'"
               @click="toggleRole(r.value)">{{ r.label }}</button>
           </div>
@@ -628,7 +632,7 @@ async function downloadTemplate(): Promise<void> {
     <!-- 编辑用户弹窗 -->
     <el-dialog v-model="editOpen" title="编辑用户" width="min(620px, 94vw)" top="8vh" destroy-on-close>
       <div class="max-h-[64vh] space-y-4 overflow-y-auto pr-1">
-        <section class="rounded-xl border border-slate-200 p-4">
+        <section class="card p-4">
           <h4 class="mb-3 text-sm font-semibold text-slate-900">账号信息</h4>
           <el-form label-width="96px" label-position="left">
             <el-form-item label="微信号">
@@ -646,7 +650,7 @@ async function downloadTemplate(): Promise<void> {
           </el-form>
         </section>
 
-        <section class="rounded-xl border border-slate-200 p-4">
+        <section class="card p-4">
           <h4 class="mb-3 text-sm font-semibold text-slate-900">会员与积分</h4>
           <el-form label-width="96px" label-position="left">
             <el-form-item label="会员等级">
@@ -665,14 +669,14 @@ async function downloadTemplate(): Promise<void> {
             title="改等级会结束当前会员记录并按新等级重建；积分账户不会被清空。" />
         </section>
 
-        <section class="rounded-xl border border-slate-200 p-4">
+        <section class="card p-4">
           <h4 class="mb-1 text-sm font-semibold text-slate-900">后台角色</h4>
           <p class="mb-3 text-xs text-slate-500">不选则该用户只能使用前台；系统维护角色不在后台授予。</p>
           <div class="flex flex-wrap gap-2">
             <button v-for="r in roleOptions" :key="r.value" type="button"
               class="rounded-lg border px-3 py-1.5 text-xs transition"
               :class="editForm.roles.includes(r.value)
-                ? 'border-blue-500 bg-blue-50 font-medium text-blue-700'
+                ? 'border-[var(--info)] bg-[var(--info-soft)] font-medium text-[var(--info)]'
                 : 'border-slate-300 text-slate-600 hover:border-slate-400'"
               @click="toggleEditRole(r.value)">{{ r.label }}</button>
           </div>
@@ -693,22 +697,22 @@ async function downloadTemplate(): Promise<void> {
       <div v-if="stage === 'upload'">
         <div
           class="flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 px-6 py-12 text-center transition"
-          :class="dragging ? 'border-blue-400 bg-blue-50/50' : ''"
+          :class="dragging ? 'border-[var(--info-line)] bg-[var(--info-soft)]' : ''"
           @dragover.prevent="dragging = true" @dragleave.prevent="dragging = false" @drop.prevent="onDrop">
           <p class="text-sm font-medium text-slate-700">把 Excel 拖到这里，或选择文件</p>
           <p class="text-xs text-slate-500">.xlsx / .xls / .csv，≤5MB、≤2000 行</p>
-          <label class="mt-2 cursor-pointer rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">
+          <label class="mt-2 cursor-pointer rounded-lg bg-[var(--info-solid)] px-4 py-2 text-sm font-medium text-white hover:bg-[var(--info-solid)]">
             {{ parsing ? '解析中…' : '选择文件' }}
             <input type="file" accept=".xlsx,.xls,.csv" class="hidden" :disabled="parsing" @change="onPick" />
           </label>
         </div>
 
         <div class="mt-4 grid gap-3 sm:grid-cols-2">
-          <div class="rounded-xl border border-slate-200 p-3">
+          <div class="card p-3">
             <p class="mb-1.5 text-xs font-semibold text-slate-700">必填列</p>
             <p class="text-xs leading-relaxed text-slate-500">微信号（字母开头 6–20 位，唯一）、昵称（2–24 字）</p>
           </div>
-          <div class="rounded-xl border border-slate-200 p-3">
+          <div class="card p-3">
             <p class="mb-1.5 text-xs font-semibold text-slate-700">选填列</p>
             <p class="text-xs leading-relaxed text-slate-500">会员等级（VIP/SVIP）、有效期至、积分、赠送积分、备注</p>
           </div>
@@ -720,19 +724,19 @@ async function downloadTemplate(): Promise<void> {
       <div v-else-if="stage === 'preview' && preview">
         <div class="mb-3 flex flex-wrap items-center gap-2 text-sm">
           <span class="rounded-full bg-slate-100 px-2.5 py-1 text-xs text-slate-600">{{ fileName }}</span>
-          <span class="rounded-full bg-emerald-50 px-2.5 py-1 text-xs text-emerald-700">可导入 {{ preview.ok }}</span>
-          <span class="rounded-full bg-amber-50 px-2.5 py-1 text-xs text-amber-700">有提示 {{ preview.warn }}</span>
-          <span class="rounded-full bg-rose-50 px-2.5 py-1 text-xs text-rose-700">不可导入 {{ preview.error }}</span>
+          <span class="rounded-full bg-[var(--ok-soft)] px-2.5 py-1 text-xs text-[var(--ok)]">可导入 {{ preview.ok }}</span>
+          <span class="rounded-full bg-[var(--warn-soft)] px-2.5 py-1 text-xs text-[var(--warn)]">有提示 {{ preview.warn }}</span>
+          <span class="rounded-full bg-[var(--danger-soft)] px-2.5 py-1 text-xs text-[var(--danger)]">不可导入 {{ preview.error }}</span>
           <span class="text-xs text-slate-500">共 {{ preview.total }} 行</span>
           <el-button class="ml-auto" size="small" @click="stage = 'upload'; preview = null">重新选择</el-button>
         </div>
 
-        <div v-for="msg in preview.fatal" :key="msg" class="mb-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{{ msg }}</div>
+        <div v-for="msg in preview.fatal" :key="msg" class="mb-3 rounded-lg bg-[var(--danger-soft)] px-3 py-2 text-sm text-[var(--danger)]">{{ msg }}</div>
         <div v-if="preview.unknownColumns.length" class="mb-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
           未识别的列将被忽略：{{ preview.unknownColumns.join('、') }}
         </div>
 
-        <div class="max-h-[46vh] overflow-auto rounded-xl border border-slate-200">
+        <div class="max-h-[46vh] overflow-auto card">
           <table class="w-full text-left text-xs">
             <thead class="sticky top-0 bg-slate-50 text-slate-500">
               <tr>
@@ -776,42 +780,42 @@ async function downloadTemplate(): Promise<void> {
         <div class="mt-3 flex flex-wrap items-center gap-4 rounded-xl bg-slate-50 px-3 py-2.5">
           <el-checkbox v-model="overwrite">覆盖已存在的会员（不勾选则跳过）</el-checkbox>
           <el-checkbox v-model="strict">严格模式（任一行失败整批回滚）</el-checkbox>
-          <span v-if="preview.error" class="text-xs text-rose-600">{{ preview.error }} 行有错误将被跳过</span>
+          <span v-if="preview.error" class="text-xs text-[var(--danger)]">{{ preview.error }} 行有错误将被跳过</span>
         </div>
       </div>
 
       <!-- 结果 -->
       <div v-else-if="stage === 'done' && result" class="space-y-3">
         <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div class="rounded-xl border border-slate-200 p-3 text-center">
+          <div class="card p-3 text-center">
             <p class="text-xs text-slate-500">新建</p><p class="mt-1 text-xl font-semibold text-slate-900">{{ result.created }}</p>
           </div>
-          <div class="rounded-xl border border-slate-200 p-3 text-center">
+          <div class="card p-3 text-center">
             <p class="text-xs text-slate-500">更新</p><p class="mt-1 text-xl font-semibold text-slate-900">{{ result.updated }}</p>
           </div>
-          <div class="rounded-xl border border-slate-200 p-3 text-center">
+          <div class="card p-3 text-center">
             <p class="text-xs text-slate-500">跳过</p><p class="mt-1 text-xl font-semibold text-slate-900">{{ result.skipped }}</p>
           </div>
-          <div class="rounded-xl border border-slate-200 p-3 text-center">
+          <div class="card p-3 text-center">
             <p class="text-xs text-slate-500">失败</p>
-            <p class="mt-1 text-xl font-semibold" :class="result.failed ? 'text-rose-600' : 'text-slate-900'">{{ result.failed }}</p>
+            <p class="mt-1 text-xl font-semibold" :class="result.failed ? 'text-[var(--danger)]' : 'text-slate-900'">{{ result.failed }}</p>
           </div>
         </div>
 
-        <div v-if="result.credentials.length" class="rounded-xl border border-amber-200 bg-amber-50 p-3">
-          <p class="text-xs font-medium text-amber-800">新建账号临时密码（只显示这一次）</p>
-          <div class="mt-1 max-h-40 overflow-auto rounded-lg bg-white/70 px-2 py-1.5 font-mono text-xs text-amber-900">
+        <div v-if="result.credentials.length" class="rounded-xl border border-[var(--warn-soft)] bg-[var(--warn-soft)] p-3">
+          <p class="text-xs font-medium text-[var(--warn)]">新建账号临时密码（只显示这一次）</p>
+          <div class="mt-1 max-h-40 overflow-auto rounded-lg bg-[var(--surface)]/70 px-2 py-1.5 font-mono text-xs text-[var(--warn)]">
             <p v-for="c in result.credentials" :key="c.wechatId" class="flex justify-between gap-3 py-0.5">
               <span>{{ personLabel(c.nickname, c.wechatId) }}</span><span>{{ c.temporaryPassword }}</span>
             </p>
           </div>
-          <p class="mt-1 text-xs text-amber-700">
+          <p class="mt-1 text-xs text-[var(--warn)]">
             请逐个转告会员；临时密码每批随机生成，首次登录会强制修改密码后才能继续使用。
           </p>
         </div>
 
-        <div v-if="result.errors.length" class="rounded-xl border border-rose-200 p-3">
-          <p class="mb-1.5 text-sm font-medium text-rose-700">失败明细</p>
+        <div v-if="result.errors.length" class="rounded-xl border border-[var(--danger-soft)] p-3">
+          <p class="mb-1.5 text-sm font-medium text-[var(--danger)]">失败明细</p>
           <ul class="space-y-1 text-xs text-slate-600">
             <li v-for="e in result.errors" :key="`${e.row}-${e.wechatId}`">第 {{ e.row }} 行 · {{ personLabel(e.nickname, e.wechatId) }}：{{ e.reason }}</li>
           </ul>
@@ -831,10 +835,10 @@ async function downloadTemplate(): Promise<void> {
 
     <!-- 重置密码结果：临时密码只显示这一次 -->
     <el-dialog :model-value="!!resetResult" title="密码已重置" width="min(440px, 94vw)" :close-on-click-modal="false" @close="resetResult = null">
-      <div v-if="resetResult" class="rounded-xl border border-amber-200 bg-amber-50 p-3">
-        <p class="text-xs font-medium text-amber-800">「{{ personLabel(resetResult.nickname, resetResult.wechatId) }}」的临时密码（只显示这一次）</p>
-        <p class="mt-0.5 font-mono text-base text-amber-900">{{ resetResult.temporaryPassword }}</p>
-        <p class="mt-1 text-xs text-amber-700">请通过可靠渠道转告用户，并提醒登录后尽快修改；原密码与旧会话已失效。</p>
+      <div v-if="resetResult" class="rounded-xl border border-[var(--warn-soft)] bg-[var(--warn-soft)] p-3">
+        <p class="text-xs font-medium text-[var(--warn)]">「{{ personLabel(resetResult.nickname, resetResult.wechatId) }}」的临时密码（只显示这一次）</p>
+        <p class="mt-0.5 font-mono text-base text-[var(--warn)]">{{ resetResult.temporaryPassword }}</p>
+        <p class="mt-1 text-xs text-[var(--warn)]">请通过可靠渠道转告用户，并提醒登录后尽快修改；原密码与旧会话已失效。</p>
       </div>
       <template #footer>
         <el-button type="primary" @click="resetResult = null">我已记录，关闭</el-button>

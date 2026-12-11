@@ -5,6 +5,7 @@ import { changePasswordSchema, highestRoleLabel } from '@photo/shared';
 import { useBreakpoint } from '../composables/useBreakpoint';
 import { useUiStore } from '../stores/ui';
 import { useSessionStore } from '../stores/session';
+import { THEMES, useAppearance } from '../stores/appearance';
 import { adminMenus } from '../router';
 import {
   WORKSPACES,
@@ -15,10 +16,12 @@ import {
 } from '../utils/workspace';
 import { api } from '../api';
 import PageErrorBoundary from '../components/PageErrorBoundary.vue';
+import Icon from '../components/ui/Icon.vue';
 
 const { isDesktop } = useBreakpoint();
 const ui = useUiStore();
 const session = useSessionStore();
+const appearance = useAppearance();
 const route = useRoute();
 const router = useRouter();
 /** 后台挂在 /admin/ 子路径下，静态资源必须带 BASE_URL，且用绑定避免被 Vite 当模块解析 */
@@ -40,6 +43,36 @@ const brandSub = computed(() =>
   currentWorkspace.value === 'kol' ? '达人商单管理' : '管理后台',
 );
 
+/**
+ * 菜单图标按路由静态映射：菜单项是数据驱动的，
+ * 把图标放进 router 会污染路由层的关注点，放这里既集中又不影响权限逻辑。
+ */
+const MENU_ICONS: Record<string, string> = {
+  '/': 'grid',
+  '/cockpit': 'gauge',
+  '/events': 'calendar',
+  '/models': 'user',
+  '/scenes': 'image',
+  '/registrations': 'ticket',
+  '/votes': 'vote',
+  '/members': 'users',
+  '/invite-codes': 'key',
+  '/coupons': 'percent',
+  '/finance': 'wallet',
+  '/governance': 'shield',
+  '/kol': 'briefcase',
+  '/kol/analytics': 'chart',
+  '/kol/orders': 'file',
+  '/kol/templates': 'template',
+  '/kol/brands': 'building',
+  '/kol/kols': 'star',
+  '/kol/receipts': 'banknote',
+  '/kol/settlements': 'handshake',
+  '/kol/todos': 'list',
+  '/kol/assets': 'folder',
+};
+const iconOf = (to: string): string => MENU_ICONS[to] ?? 'dot';
+
 const visibleMenus = computed(() =>
   adminMenus.filter(
     (m) =>
@@ -60,6 +93,8 @@ const groups = computed(() => {
 });
 
 const roleText = computed(() => highestRoleLabel(session.roles) || '后台账号');
+/** 账号头像用昵称首字，省一张头像图，也比纯文字行更容易扫到 */
+const initial = computed(() => (session.user?.nickname ?? '猫').trim().slice(0, 1) || '猫');
 
 async function logout(): Promise<void> {
   try {
@@ -117,14 +152,22 @@ async function submitPassword(): Promise<void> {
 </script>
 
 <template>
-  <div class="min-h-dvh bg-slate-50">
-    <!-- lg 以上：常驻侧边栏 240px -->
-    <aside v-if="isDesktop" class="fixed inset-y-0 left-0 flex w-60 flex-col border-r border-slate-200 bg-white px-3 py-4">
-      <div class="mb-3 flex items-center gap-2 px-2">
-        <img :src="logoUrl" alt="猫爪社摄影会" class="h-9 w-9 rounded-xl object-cover ring-1 ring-slate-200" />
-        <div class="min-w-0">
-          <p class="truncate text-sm font-semibold text-slate-900">{{ brandTitle }}</p>
-          <p class="text-xs text-slate-500">{{ brandSub }}</p>
+  <div class="min-h-dvh bg-paper">
+    <!-- lg 以上：常驻侧边栏 232px（比原来的 240 略收，给表格多留 8px） -->
+    <aside
+      v-if="isDesktop"
+      class="fixed inset-y-0 left-0 z-30 flex w-[232px] flex-col border-r border-line bg-[var(--surface)]"
+    >
+      <!-- 品牌区：logo 与工作台名，副行用小字距大写 -->
+      <div class="flex items-center gap-2.5 px-4 pb-3.5 pt-5">
+        <img
+          :src="logoUrl"
+          alt="猫爪社摄影会"
+          class="h-9 w-9 rounded-[10px] object-cover ring-1 ring-line"
+        />
+        <div class="min-w-0 leading-tight">
+          <p class="truncate text-[13px] font-semibold tracking-[-0.01em] text-ink">{{ brandTitle }}</p>
+          <p class="mt-1 text-[10px] uppercase tracking-[0.14em] text-slate-400">{{ brandSub }}</p>
         </div>
       </div>
 
@@ -133,100 +176,226 @@ async function submitPassword(): Promise<void> {
         用户要求「只有一边的账号登录后直接进入」，所以单边账号这里什么都不显示，
         不需要用一个永远切不动的按钮占位置。
       -->
-      <div v-if="showSwitcher" class="mb-3 rounded-xl bg-slate-100 p-1">
-        <div class="flex gap-1">
-          <button v-for="w in myWorkspaces" :key="w.key" type="button"
-            class="flex-1 rounded-lg px-2 py-1.5 text-xs font-medium transition"
-            :class="w.key === currentWorkspace
-              ? 'bg-white text-slate-900 shadow-sm'
-              : 'text-slate-500 hover:text-slate-800'"
+      <div v-if="showSwitcher" class="mx-3 mb-2.5 rounded-[10px] border border-line bg-slate-50 p-[3px]">
+        <div class="grid grid-cols-2 gap-[3px]">
+          <button
+            v-for="w in myWorkspaces"
+            :key="w.key"
+            type="button"
+            class="h-[26px] rounded-[7px] text-[11.5px] font-medium transition-colors"
+            :class="
+              w.key === currentWorkspace
+                ? 'bg-[var(--surface)] text-ink shadow-[0_1px_2px_rgba(26,24,21,0.10)]'
+                : 'text-slate-500 hover:text-ink'
+            "
             :title="w.hint"
-            @click="router.push(w.home)">
+            :aria-pressed="w.key === currentWorkspace"
+            @click="router.push(w.home)"
+          >
             {{ w.label }}
           </button>
         </div>
       </div>
 
-      <nav class="flex-1 space-y-4 overflow-y-auto">
-        <div v-for="g in groups" :key="g.name">
-          <p class="mb-1 px-3 text-xs font-medium tracking-wide text-slate-500">{{ g.name }}</p>
-          <RouterLink v-for="m in g.items" :key="m.to" :to="m.to"
-            class="mb-0.5 flex items-center rounded-lg px-3 py-2 text-sm transition"
-            :class="route.path === m.to
-              ? 'bg-blue-50 font-medium text-blue-700'
-              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'">
-            {{ m.label }}
+      <nav class="flex-1 overflow-y-auto px-2 pb-3">
+        <div v-for="g in groups" :key="g.name" class="mb-3">
+          <p class="mb-1 px-2.5 text-[10px] font-medium uppercase tracking-[0.14em] text-slate-400">
+            {{ g.name }}
+          </p>
+          <RouterLink
+            v-for="m in g.items"
+            :key="m.to"
+            :to="m.to"
+            class="group relative mb-[2px] flex h-9 items-center gap-2.5 rounded-[9px] pl-2.5 pr-2 text-[13px] transition-colors"
+            :class="
+              route.path === m.to
+                ? 'bg-brand-50 font-medium text-brand-soft'
+                : 'text-slate-600 hover:bg-[var(--surface-3)] hover:text-ink'
+            "
+            :aria-current="route.path === m.to ? 'page' : undefined"
+          >
+            <Icon :name="iconOf(m.to)" :size="15" :stroke-width="1.6" class="opacity-80" />
+            <span class="truncate">{{ m.label }}</span>
+            <!-- 当前项左侧 2px 玫瑰竖条：色块之外多一层不靠颜色的定位线索 -->
+            <span
+              v-if="route.path === m.to"
+              class="absolute left-0 top-1/2 h-4 w-[2px] -translate-y-1/2 rounded-r-full bg-brand"
+            />
           </RouterLink>
         </div>
       </nav>
 
-      <div class="mt-4 border-t border-slate-100 px-2 pt-3 text-xs text-slate-500">
-        <p class="truncate">{{ session.user?.nickname }} · {{ roleText }}</p>
-        <div class="mt-1.5 flex items-center gap-3">
-          <button class="text-blue-600 hover:underline" @click="openPassword">修改密码</button>
-          <button class="text-slate-500 hover:text-slate-700 hover:underline" @click="logout">退出登录</button>
+      <!-- 外观：主题 + 明暗。放在账号卡上方，属于「这台机器的个人偏好」，不占主导 -->
+      <div class="border-t border-line px-2.5 pb-1 pt-2">
+        <div class="mb-1.5 flex items-center gap-1.5 px-1">
+          <Icon name="palette" :size="12" class="text-slate-400" />
+          <span class="text-[9.5px] font-medium uppercase tracking-[0.14em] text-slate-400">外观</span>
+          <span class="ml-auto text-[10px] text-slate-400">{{ appearance.resolvedMode === 'dark' ? '夜间' : '日间' }}</span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <div class="flex flex-1 rounded-[7px] border border-line p-[2px]">
+            <button
+              v-for="t in THEMES"
+              :key="t.value"
+              type="button"
+              class="flex-1 rounded-[5px] py-[3px] text-[10.5px] transition-colors"
+              :class="
+                appearance.theme === t.value
+                  ? 'bg-ink text-[var(--solid-fg)]'
+                  : 'text-slate-500 hover:text-ink'
+              "
+              :aria-pressed="appearance.theme === t.value"
+              :title="t.hint"
+              @click="appearance.setTheme(t.value)"
+            >
+              {{ t.short }}
+            </button>
+          </div>
+          <button
+            type="button"
+            class="icon-btn h-7 w-7"
+            :aria-label="appearance.resolvedMode === 'dark' ? '切换到日间' : '切换到夜间'"
+            :title="appearance.resolvedMode === 'dark' ? '切换到日间' : '切换到夜间'"
+            @click="appearance.toggleMode()"
+          >
+            <Icon :name="appearance.resolvedMode === 'dark' ? 'sun' : 'moon'" :size="14" />
+          </button>
+          <button
+            type="button"
+            class="icon-btn h-7 w-7"
+            :aria-label="'跟随系统（当前' + (appearance.mode === 'system' ? '已开启' : '关闭') + '）'"
+            :title="appearance.mode === 'system' ? '已跟随系统，点击改为手动日间' : '跟随系统明暗'"
+            :class="appearance.mode === 'system' ? 'text-brand-soft' : ''"
+            @click="appearance.setMode(appearance.mode === 'system' ? 'light' : 'system')"
+          >
+            <Icon name="monitor" :size="14" />
+          </button>
+        </div>
+      </div>
+
+      <!-- 账号区：头像 + 昵称/角色 + 两个图标动作 -->
+      <div class="border-t border-line px-2.5 py-2.5">
+        <div class="flex items-center gap-2.5 rounded-[10px] px-1.5 py-1.5">
+          <span
+            class="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-slate-100 text-[12px] font-semibold text-slate-600 ring-1 ring-line"
+          >
+            {{ initial }}
+          </span>
+          <div class="min-w-0 flex-1 leading-tight">
+            <p class="truncate text-[12.5px] font-medium text-ink">
+              {{ session.user?.nickname || session.user?.wechatId || '—' }}
+            </p>
+            <p class="mt-0.5 truncate text-[10.5px] text-slate-400">{{ roleText }}</p>
+          </div>
+          <button type="button" class="icon-btn" aria-label="修改密码" title="修改密码" @click="openPassword">
+            <Icon name="key" :size="15" />
+          </button>
+          <button type="button" class="icon-btn" aria-label="退出登录" title="退出登录" @click="logout">
+            <Icon name="logout" :size="15" />
+          </button>
         </div>
       </div>
     </aside>
 
     <!-- lg 以下：汉堡 + 抽屉 -->
-    <header v-if="!isDesktop" class="flex items-center gap-2 border-b border-slate-200 bg-white px-3 py-3">
-      <button class="text-xl" aria-label="打开菜单" @click="ui.drawerOpen = true">☰</button>
-      <img :src="logoUrl" alt="猫爪社摄影会" class="h-7 w-7 rounded-lg object-cover" />
-      <span class="font-semibold text-slate-900">{{ brandTitle }}</span>
-      <span class="text-xs text-slate-500">{{ currentWorkspace === 'kol' ? 'KOL' : '后台' }}</span>
-      <!-- 手机上切换器塞进头部：只有两个分区，直接一个胶囊切换即可 -->
-      <button v-if="showSwitcher" type="button"
-        class="ml-1 rounded-full border border-slate-200 px-2 py-0.5 text-xs text-slate-600"
-        :title="workspaceMeta.hint"
-        @click="router.push(myWorkspaces.find((w) => w.key !== currentWorkspace)?.home ?? '/')">
-        ⇄ {{ myWorkspaces.find((w) => w.key !== currentWorkspace)?.label }}
+    <header
+      v-if="!isDesktop"
+      class="sticky top-0 z-30 flex items-center gap-2 border-b border-line bg-[var(--surface)]/95 px-3 py-2.5 backdrop-blur"
+    >
+      <button type="button" class="icon-btn h-9 w-9" aria-label="打开菜单" @click="ui.drawerOpen = true">
+        <Icon name="menu" :size="18" />
       </button>
-      <span class="ml-auto rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{{ roleText }}</span>
+      <img :src="logoUrl" alt="猫爪社摄影会" class="h-7 w-7 rounded-[8px] object-cover ring-1 ring-line" />
+      <span class="text-[13px] font-semibold text-ink">{{ brandTitle }}</span>
+      <span class="text-[10px] uppercase tracking-[0.14em] text-slate-400">{{ brandSub }}</span>
+      <!-- 手机上切换器塞进头部：只有两个分区，一个胶囊切换即可 -->
+      <button
+        v-if="showSwitcher"
+        type="button"
+        class="ml-1 flex items-center gap-1 rounded-full border border-line px-2 py-0.5 text-[11px] text-slate-600"
+        :title="workspaceMeta.hint"
+        @click="router.push(myWorkspaces.find((w) => w.key !== currentWorkspace)?.home ?? '/')"
+      >
+        <Icon name="refresh" :size="12" />
+        {{ myWorkspaces.find((w) => w.key !== currentWorkspace)?.label }}
+      </button>
+      <span class="ml-auto rounded-full bg-slate-100 px-2 py-0.5 text-[10.5px] text-slate-600">{{ roleText }}</span>
     </header>
+
     <div v-if="!isDesktop && ui.drawerOpen" class="fixed inset-0 z-50 flex">
-      <div class="flex h-full w-64 flex-col bg-white p-4 shadow-xl">
-        <p class="mb-3 font-semibold text-slate-900">导航</p>
-        <div v-for="g in groups" :key="g.name" class="mb-3">
-          <p class="mb-1 text-xs text-slate-500">{{ g.name }}</p>
-          <RouterLink v-for="m in g.items" :key="m.to" :to="m.to"
-            class="block rounded-lg px-3 py-2 text-sm"
-            :class="route.path === m.to ? 'bg-blue-50 font-medium text-blue-700' : 'text-slate-700'"
-            @click="ui.drawerOpen = false">{{ m.label }}</RouterLink>
+      <div class="flex h-full w-[264px] flex-col bg-[var(--surface)] p-3 shadow-float">
+        <div class="mb-2 flex items-center justify-between px-1">
+          <p class="text-[13px] font-semibold text-ink">导航</p>
+          <button type="button" class="icon-btn" aria-label="关闭菜单" @click="ui.drawerOpen = false">
+            <Icon name="x" :size="16" />
+          </button>
         </div>
-        <div class="mt-auto space-y-1 border-t border-slate-100 pt-3">
-          <button class="block w-full text-left text-sm text-blue-600" @click="openPassword">修改密码</button>
-          <button class="block w-full text-left text-sm text-slate-500" @click="logout">退出登录</button>
+        <div v-for="g in groups" :key="g.name" class="mb-3 overflow-y-auto">
+          <p class="mb-1 px-2 text-[10px] uppercase tracking-[0.14em] text-slate-400">{{ g.name }}</p>
+          <RouterLink
+            v-for="m in g.items"
+            :key="m.to"
+            :to="m.to"
+            class="mb-[2px] flex h-9 items-center gap-2.5 rounded-[9px] px-2.5 text-[13px]"
+            :class="
+              route.path === m.to
+                ? 'bg-brand-50 font-medium text-brand-soft'
+                : 'text-slate-700 hover:bg-slate-100'
+            "
+            @click="ui.drawerOpen = false"
+          >
+            <Icon :name="iconOf(m.to)" :size="15" class="opacity-80" />
+            {{ m.label }}
+          </RouterLink>
+        </div>
+        <div class="mt-auto space-y-0.5 border-t border-line pt-2">
+          <button
+            type="button"
+            class="flex w-full items-center gap-2.5 rounded-[9px] px-2.5 py-2 text-left text-[13px] text-slate-700"
+            @click="openPassword"
+          >
+            <Icon name="key" :size="15" class="opacity-80" /> 修改密码
+          </button>
+          <button
+            type="button"
+            class="flex w-full items-center gap-2.5 rounded-[9px] px-2.5 py-2 text-left text-[13px] text-slate-500"
+            @click="logout"
+          >
+            <Icon name="logout" :size="15" class="opacity-80" /> 退出登录
+          </button>
         </div>
       </div>
-      <div class="flex-1 bg-slate-900/40" @click="ui.drawerOpen = false" />
+      <div class="flex-1 bg-ink/40" @click="ui.drawerOpen = false" />
     </div>
 
-    <main :class="isDesktop ? 'ml-60' : ''" class="p-3 lg:p-6">
-      <PageErrorBoundary>
-        <RouterView />
-      </PageErrorBoundary>
+    <main :class="isDesktop ? 'pl-[232px]' : ''">
+      <div class="mx-auto w-full max-w-[1440px] px-4 py-4 lg:px-7 lg:py-6">
+        <PageErrorBoundary>
+          <RouterView />
+        </PageErrorBoundary>
+      </div>
     </main>
 
     <!-- 本人修改密码：复用前台同一接口，改完当前设备保持登录、其它设备下线 -->
-    <el-dialog v-model="pwdOpen" title="修改密码" width="min(420px, 92vw)" top="8vh">
-      <div class="space-y-3">
-        <p class="text-xs text-slate-500">
-          当前账号 <span class="font-medium text-slate-800">{{ session.user?.wechatId ?? '—' }}</span>
+    <el-dialog v-model="pwdOpen" title="修改密码" width="min(420px, 92vw)" top="10vh">
+      <div class="space-y-3.5">
+        <p class="rounded-lg bg-slate-50 px-3 py-2 text-[11.5px] text-slate-500">
+          当前账号
+          <span class="font-medium text-ink">{{ session.user?.wechatId ?? '—' }}</span>
         </p>
         <label class="block">
-          <span class="mb-1 block text-xs text-slate-500">当前密码</span>
+          <span class="mb-1.5 block text-[12px] text-slate-500">当前密码</span>
           <el-input v-model="pwdForm.oldPassword" type="password" show-password placeholder="请输入当前密码" autocomplete="current-password" />
         </label>
         <label class="block">
-          <span class="mb-1 block text-xs text-slate-500">新密码</span>
+          <span class="mb-1.5 block text-[12px] text-slate-500">新密码</span>
           <el-input v-model="pwdForm.newPassword" type="password" show-password placeholder="至少 8 位，含字母与数字" autocomplete="new-password" />
         </label>
         <label class="block">
-          <span class="mb-1 block text-xs text-slate-500">确认新密码</span>
+          <span class="mb-1.5 block text-[12px] text-slate-500">确认新密码</span>
           <el-input v-model="pwdForm.confirmPassword" type="password" show-password placeholder="再次输入新密码" autocomplete="new-password" @keyup.enter="submitPassword" />
         </label>
-        <p class="text-xs leading-relaxed text-slate-500">
+        <p class="text-[11.5px] leading-5 text-slate-400">
           修改成功后，其它设备上的登录会立即失效；当前设备保持登录。
         </p>
       </div>

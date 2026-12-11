@@ -73,16 +73,16 @@ const rows = computed<Row[]>(() =>
 );
 
 const columns: TableColumn[] = [
-  { key: 'orderNo', label: '商单号', width: 150 },
-  { key: 'brandName', label: '品牌', width: 130 },
-  { key: 'kolNickname', label: '达人', width: 110 },
-  { key: 'title', label: '内容', width: 180 },
-  { key: 'grossCent', label: '应收', width: 110 },
-  { key: 'receivedCent', label: '已收', width: 110 },
-  { key: 'outstandingCent', label: '未收', width: 110 },
-  { key: 'status', label: '回款状态', width: 110 },
-  { key: 'settledText', label: '达人结算', width: 100 },
-  { key: 'actions', label: '操作', width: 110 },
+  { key: 'orderNo', label: '商单号', width: 118 },
+  { key: 'brandName', label: '品牌', width: 96 },
+  { key: 'kolNickname', label: '达人', width: 84 },
+  { key: 'title', label: '内容', width: 132 },
+  { key: 'grossCent', label: '应收', width: 84 },
+  { key: 'receivedCent', label: '已收', width: 84 },
+  { key: 'outstandingCent', label: '未收', width: 84 },
+  { key: 'status', label: '回款状态', width: 88 },
+  { key: 'settledText', label: '达人结算', width: 84 },
+  { key: 'actions', label: '操作', width: 92 },
 ];
 
 async function load(): Promise<void> {
@@ -174,7 +174,7 @@ onMounted(async () => {
   <div>
     <div class="mb-4 flex flex-wrap items-start justify-between gap-3">
       <div>
-        <h1 class="text-lg font-semibold text-slate-900">品牌回款</h1>
+        <h1 class="page-title">品牌回款</h1>
         <p class="mt-1 text-xs text-slate-500">
           品牌把商单的钱打给公司。与「结算管理」是两条线：这里管<span class="font-medium">进账</span>，结算管<span class="font-medium">付给达人</span>。
         </p>
@@ -201,17 +201,17 @@ onMounted(async () => {
     </div>
 
     <div class="mb-3 grid grid-cols-3 gap-3">
-      <div class="rounded-xl border border-slate-200 bg-white px-4 py-3">
+      <div class="rounded-xl border border-slate-200 bg-[var(--surface)] px-4 py-3">
         <p class="text-xs text-slate-500">本页应收</p>
         <p class="mt-1 text-lg font-semibold text-slate-900">{{ money(sum.gross) }}</p>
       </div>
-      <div class="rounded-xl border border-slate-200 bg-white px-4 py-3">
+      <div class="rounded-xl border border-slate-200 bg-[var(--surface)] px-4 py-3">
         <p class="text-xs text-slate-500">本页已收</p>
-        <p class="mt-1 text-lg font-semibold text-emerald-600">{{ money(sum.received) }}</p>
+        <p class="mt-1 text-lg font-semibold text-[var(--ok)]">{{ money(sum.received) }}</p>
       </div>
-      <div class="rounded-xl border border-slate-200 bg-white px-4 py-3">
+      <div class="rounded-xl border border-slate-200 bg-[var(--surface)] px-4 py-3">
         <p class="text-xs text-slate-500">本页未收</p>
-        <p class="mt-1 text-lg font-semibold text-rose-600">{{ money(sum.outstanding) }}</p>
+        <p class="mt-1 text-lg font-semibold text-[var(--danger)]">{{ money(sum.outstanding) }}</p>
       </div>
     </div>
 
@@ -219,10 +219,10 @@ onMounted(async () => {
       <template #cell="{ column, row }">
         <template v-if="column.key === 'grossCent'">{{ money(row.grossCent as number) }}</template>
         <template v-else-if="column.key === 'receivedCent'">
-          <span :class="(row.receivedCent as number) > 0 ? 'text-emerald-600' : 'text-slate-400'">{{ money(row.receivedCent as number) }}</span>
+          <span :class="(row.receivedCent as number) > 0 ? 'text-[var(--ok)]' : 'text-slate-400'">{{ money(row.receivedCent as number) }}</span>
         </template>
         <template v-else-if="column.key === 'outstandingCent'">
-          <span :class="(row.outstandingCent as number) > 0 ? 'font-medium text-rose-600' : 'text-slate-400'">{{ money(row.outstandingCent as number) }}</span>
+          <span :class="(row.outstandingCent as number) > 0 ? 'font-medium text-[var(--danger)]' : 'text-slate-400'">{{ money(row.outstandingCent as number) }}</span>
         </template>
         <template v-else-if="column.key === 'status'">
           <span class="rounded px-1.5 py-0.5 text-xs" :class="kolBadge(KOL_RECEIPT_STATUS, row.status as string).cls">{{ kolBadge(KOL_RECEIPT_STATUS, row.status as string).label }}</span>
@@ -235,7 +235,7 @@ onMounted(async () => {
         <div class="space-y-1">
           <p class="text-sm font-medium text-slate-900">{{ row.brandName }} · {{ row.title }}</p>
           <p class="text-xs text-slate-500">{{ row.orderNo }} · {{ row.kolNickname }}</p>
-          <p class="text-xs">应收 {{ money(row.grossCent as number) }} · 已收 <span class="text-emerald-600">{{ money(row.receivedCent as number) }}</span> · 未收 <span class="text-rose-600">{{ money(row.outstandingCent as number) }}</span></p>
+          <p class="text-xs">应收 {{ money(row.grossCent as number) }} · 已收 <span class="text-[var(--ok)]">{{ money(row.receivedCent as number) }}</span> · 未收 <span class="text-[var(--danger)]">{{ money(row.outstandingCent as number) }}</span></p>
           <div class="flex items-center gap-2 pt-1">
             <span class="rounded px-1.5 py-0.5 text-xs" :class="kolBadge(KOL_RECEIPT_STATUS, row.status as string).cls">{{ kolBadge(KOL_RECEIPT_STATUS, row.status as string).label }}</span>
             <el-button size="small" text type="primary" :disabled="!canSettle" @click="openSettle(row.raw as KolReceiptDto)">登记回款</el-button>

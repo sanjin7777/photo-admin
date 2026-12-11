@@ -217,7 +217,7 @@ onMounted(async () => {
   <div>
     <div class="mb-4 flex flex-wrap items-start justify-between gap-3">
       <div>
-        <h1 class="text-lg font-semibold text-slate-900">待办与日程</h1>
+        <h1 class="page-title">待办与日程</h1>
         <p class="mt-1 text-xs text-slate-500">日历上的点来自「接单日 / 交稿日 / 待办截止」三种来源，统一按东八区落点。</p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
@@ -230,7 +230,7 @@ onMounted(async () => {
     </div>
 
     <!-- 日历视图 -->
-    <div v-if="view === 'calendar'" v-loading="calendarLoading" class="rounded-xl border border-slate-200 bg-white p-3">
+    <div v-if="view === 'calendar'" v-loading="calendarLoading" class="card overflow-hidden p-3">
       <div class="mb-3 flex items-center justify-between">
         <div class="flex items-center gap-2">
           <el-button size="small" @click="shiftMonth(-1)">‹</el-button>
@@ -252,16 +252,16 @@ onMounted(async () => {
         <div
           v-for="cell in cells"
           :key="cell.key"
-          class="min-h-[92px] border-b border-r border-slate-100 p-1 last:border-r-0"
-          :class="cell.inMonth ? 'bg-white' : 'bg-slate-50/60'"
+          class="min-h-[92px] min-w-0 border-b border-r border-line p-1 last:border-r-0"
+          :class="cell.inMonth ? 'bg-[var(--surface)]' : 'bg-[var(--surface-2)]'"
         >
           <div class="mb-1 flex items-center justify-between">
             <span
               class="inline-flex h-5 w-5 items-center justify-center rounded text-xs"
-              :class="cell.today ? 'bg-blue-600 font-medium text-white' : cell.inMonth ? 'text-slate-600' : 'text-slate-300'"
+              :class="cell.today ? 'bg-[var(--info-solid)] font-medium text-white' : cell.inMonth ? 'text-slate-600' : 'text-slate-300'"
             >{{ cell.day }}</span>
           </div>
-          <div class="space-y-0.5">
+          <div class="min-w-0 space-y-0.5">
             <div
               v-for="e in cell.list.slice(0, 3)"
               :key="e.id"
@@ -276,7 +276,7 @@ onMounted(async () => {
     </div>
 
     <!-- 列表视图 -->
-    <div v-else class="rounded-xl border border-slate-200 bg-white">
+    <div v-else class="rounded-xl border border-slate-200 bg-[var(--surface)]">
       <div class="flex items-center justify-between border-b border-slate-100 px-3 py-2">
         <span class="text-xs text-slate-500">共 {{ total }} 条</span>
         <el-radio-group v-model="filter.completed" size="small" @change="loadList()">

@@ -5,6 +5,7 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import type { AdminUserListItemDto, ModelProfileDto, ModelSocialAccount, SocialPlatform } from '@photo/shared';
 import { modelProfileUpsertSchema, SOCIAL_PLATFORMS } from '@photo/shared';
+import PageHeader from '../components/ui/PageHeader.vue';
 import { api } from '../api';
 import { useUiStore } from '../stores/ui';
 import { useSessionStore } from '../stores/session';
@@ -248,15 +249,13 @@ const selectableUsers = computed(() => {
 
 <template>
   <section>
-    <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <h1 class="text-xl font-semibold text-slate-900">模特管理</h1>
-        <p class="mt-1 text-sm text-slate-500">
-          常用模特在这里建档，新建场次时直接从下拉里选，不用每次填用户 ID。
-        </p>
-      </div>
+    <PageHeader
+      eyebrow="运营 · 模特"
+      title="模特管理"
+      description="常用模特在这里建档，新建场次时直接从下拉里选，不用每次填用户 ID。"
+    >
       <el-button type="primary" @click="openCreate">+ 新增模特</el-button>
-    </div>
+    </PageHeader>
 
     <ResponsiveTable :rows="modelRows" :columns="modelColumns" :show-toolbar="false" empty-text="还没有模特档案">
       <template #cell="{ row, column }">
@@ -289,7 +288,7 @@ const selectableUsers = computed(() => {
           {{ row.portrait }}
         </template>
         <template v-else-if="column.key === 'actions'">
-          <el-button size="small" @click="openEdit(row.raw as ModelProfileDto)">编辑</el-button>
+          <el-button link size="small" @click="openEdit(row.raw as ModelProfileDto)">编辑</el-button>
         </template>
       </template>
     </ResponsiveTable>
@@ -306,7 +305,7 @@ const selectableUsers = computed(() => {
 
     <el-dialog v-model="dialogOpen" :title="editingId ? '编辑模特' : '新增模特'" width="min(680px, 94vw)" top="8vh" destroy-on-close>
       <div class="max-h-[64vh] space-y-4 overflow-y-auto pr-1">
-        <section class="rounded-xl border border-slate-200 p-4">
+        <section class="card p-4">
           <h4 class="mb-3 text-sm font-semibold text-slate-900">基本信息</h4>
           <el-form label-width="96px" label-position="left">
             <el-form-item label="绑定账号">
@@ -330,9 +329,9 @@ const selectableUsers = computed(() => {
           </el-form>
         </section>
 
-        <section class="rounded-xl border border-slate-200 p-4">
+        <section class="card p-4">
           <h4 class="mb-1 text-sm font-semibold text-slate-900">身体数据</h4>
-          <p class="mb-3 text-xs text-amber-600">身高与三围属敏感信息，仅 VIP / SVIP 会员在前台可见；普通用户与游客看不到。留空表示不公开该项。</p>
+          <p class="mb-3 text-xs text-[var(--warn)]">身高与三围属敏感信息，仅 VIP / SVIP 会员在前台可见；普通用户与游客看不到。留空表示不公开该项。</p>
           <el-form label-width="96px" label-position="left">
             <div class="grid gap-3 sm:grid-cols-2">
               <el-form-item label="身高 (cm)">
@@ -354,7 +353,7 @@ const selectableUsers = computed(() => {
             </div>
 
             <!-- 敏感个人信息（PIPL 第 28–29 条）：必须单独同意，不能藏在总同意里 -->
-            <div class="mt-2 rounded-lg border border-amber-200 bg-amber-50/60 p-3">
+            <div class="mt-2 rounded-lg border border-[var(--warn-soft)] bg-[var(--warn-soft)] p-3">
               <el-checkbox v-model="form.bodyDataConsent">
                 已取得本人对身高 / 三围收录与会员端展示的<b>单独同意</b>
               </el-checkbox>
@@ -362,7 +361,7 @@ const selectableUsers = computed(() => {
                 <el-input v-model="form.bodyDataConsentNote" maxlength="200" show-word-limit
                   placeholder="同意方式留痕，例：2026-11-14 微信书面确认" />
               </div>
-              <p v-else class="mt-1.5 text-xs text-amber-700">
+              <p v-else class="mt-1.5 text-xs text-[var(--warn)]">
                 未勾选时不应填写身高与三围；已填写的建议先删除或补取同意。
               </p>
               <p v-if="editingId && editingConsentAt" class="mt-1.5 text-xs text-slate-500">
@@ -372,7 +371,7 @@ const selectableUsers = computed(() => {
           </el-form>
         </section>
 
-        <section class="rounded-xl border border-slate-200 p-4">
+        <section class="card p-4">
           <div class="mb-1 flex items-center justify-between">
             <h4 class="text-sm font-semibold text-slate-900">社交账号</h4>
             <el-button size="small" @click="addSocial">+ 添加账号</el-button>
@@ -405,7 +404,7 @@ const selectableUsers = computed(() => {
           </p>
         </section>
 
-        <section class="rounded-xl border border-slate-200 p-4">
+        <section class="card p-4">
           <h4 class="mb-3 text-sm font-semibold text-slate-900">肖像授权</h4>
           <el-form label-width="96px" label-position="left">
             <el-form-item label="授权状态">

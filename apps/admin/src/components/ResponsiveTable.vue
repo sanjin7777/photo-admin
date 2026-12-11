@@ -38,6 +38,14 @@ const props = withDefaults(
 );
 
 const { isDesktop } = useBreakpoint();
+
+/**
+ * 列宽之和 = 表格最小宽度。
+ * 之前只给 <th> 写 px、表格又定宽 100%，列宽总和超屏时浏览器会挤压每一列，
+ * 结果是「KOL-2026-0002」被折成三行、操作区堆成四行。给出 min-width 后
+ * 这里的表格与 el-table 行为一致：放不下就横向滚动，内容保持单行可读。
+ */
+const minWidth = computed(() => props.columns.reduce((n, c) => n + (c.width ?? 132), 0));
 const ui = useUiStore();
 // 移动端默认卡片化；用户可切回横向滚动表格
 const useTable = computed(() => (!isDesktop.value ? ui.tableMode === 'table' : true));
@@ -46,28 +54,32 @@ const useTable = computed(() => (!isDesktop.value ? ui.tableMode === 'table' : t
 <template>
   <div>
     <div v-if="showToolbar" class="mb-2 flex items-center justify-between gap-2">
-      <p class="text-xs text-slate-500">共 {{ rows.length }} 条</p>
+      <p class="kicker">共 {{ rows.length }} 条</p>
       <el-radio-group v-if="!isDesktop" v-model="ui.tableMode" size="small">
         <el-radio-button value="table">表格</el-radio-button>
         <el-radio-button value="card">卡片</el-radio-button>
       </el-radio-group>
     </div>
 
-    <!-- 表格档：窄屏横向滚动 + 最小宽度，避免列被挤压 -->
-    <div v-if="useTable" class="table-scroll rounded-xl bg-white">
-      <el-table :data="rows" size="small" border stripe>
-        <el-table-column
-          v-for="c in columns"
-          :key="c.key"
-          :label="c.label"
-          :min-width="c.width ?? 120"
-        >
-          <template #default="{ row }">
-            <slot name="cell" :row="row" :column="c" :value="row[c.key]">{{ row[c.key] }}</slot>
-          </template>
-        </el-table-column>
-      </el-table>
-      <p v-if="!rows.length" class="py-8 text-center text-sm text-slate-500">{{ emptyText }}</p>
+    <!-- 表格档：窄屏横向滚动；表格本身用全站统一的纸质表格样式 -->
+    <div v-if="useTable" class="table-scroll card overflow-hidden">
+      <table class="dt" :style="minWidth ? `min-width: ${minWidth}px` : ''">
+        <thead>
+          <tr>
+            <th v-for="c in columns" :key="c.key" :style="c.width ? `width: ${c.width}px` : ''">{{ c.label }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="(row, i) in rows" :key="String(row.id ?? i)">
+            <td v-for="c in columns" :key="c.key">
+              <slot name="cell" :row="row" :column="c" :value="row[c.key]">{{ row[c.key] }}</slot>
+            </td>
+          </tr>
+          <tr v-if="!rows.length">
+            <td :colspan="columns.length" class="!py-10 text-center text-[13px] text-[var(--fg-4)]">{{ emptyText }}</td>
+          </tr>
+        </tbody>
+      </table>
     </div>
 
     <!-- 卡片档：默认逐列平铺；复杂行可用 #card 整块自定义（按钮/徽章/缩略图） -->
@@ -78,9 +90,9 @@ const useTable = computed(() => (!isDesktop.value ? ui.tableMode === 'table' : t
             <div
               v-for="c in columns"
               :key="c.key"
-              class="flex justify-between gap-3 border-b border-slate-100 py-1 text-sm last:border-0"
+              class="flex justify-between gap-3 border-b border-line py-1.5 text-sm last:border-0"
             >
-              <span class="shrink-0 text-slate-500">{{ c.label }}</span>
+              <span class="shrink-0 text-[12px] text-[var(--fg-4)]">{{ c.label }}</span>
               <span class="min-w-0 text-right">
                 <slot name="cell" :row="row" :column="c" :value="row[c.key]">{{ row[c.key] }}</slot>
               </span>
@@ -88,7 +100,7 @@ const useTable = computed(() => (!isDesktop.value ? ui.tableMode === 'table' : t
           </div>
         </slot>
       </template>
-      <p v-if="!rows.length" class="card text-center text-sm text-slate-500">{{ emptyText }}</p>
+      <p v-if="!rows.length" class="card text-center text-[13px] text-[var(--fg-4)]">{{ emptyText }}</p>
     </div>
   </div>
 </template>

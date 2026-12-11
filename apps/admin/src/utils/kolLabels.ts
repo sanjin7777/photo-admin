@@ -18,29 +18,29 @@ export interface Badge {
 const FALLBACK: Badge = { label: '未知', cls: 'bg-slate-100 text-slate-500' };
 
 export const KOL_ORDER_STATUS: Record<string, Badge> = {
-  IN_PROGRESS: { label: '进行中', cls: 'bg-blue-50 text-blue-700' },
-  DELIVERED: { label: '已交付', cls: 'bg-amber-50 text-amber-700' },
-  COMPLETED: { label: '已完成', cls: 'bg-emerald-50 text-emerald-700' },
+  IN_PROGRESS: { label: '进行中', cls: 'bg-[var(--info-soft)] text-[var(--info)]' },
+  DELIVERED: { label: '已交付', cls: 'bg-[var(--warn-soft)] text-[var(--warn)]' },
+  COMPLETED: { label: '已完成', cls: 'bg-[var(--ok-soft)] text-[var(--ok)]' },
   CANCELLED: { label: '已取消', cls: 'bg-slate-100 text-slate-500' },
 };
 
 export const KOL_ORDER_TYPE: Record<string, Badge> = {
-  PAID: { label: '付费', cls: 'bg-blue-50 text-blue-700' },
-  PAID_PRODUCT: { label: '费用+产品', cls: 'bg-indigo-50 text-indigo-700' },
-  EXCHANGE: { label: '置换', cls: 'bg-purple-50 text-purple-700' },
+  PAID: { label: '付费', cls: 'bg-[var(--info-soft)] text-[var(--info)]' },
+  PAID_PRODUCT: { label: '费用+产品', cls: 'bg-[var(--info-soft)] text-[var(--info)]' },
+  EXCHANGE: { label: '置换', cls: 'bg-[var(--info-soft)] text-[var(--info)]' },
   DIRECT: { label: '直发', cls: 'bg-cyan-50 text-cyan-700' },
-  ECARD: { label: '电子卡', cls: 'bg-teal-50 text-teal-700' },
+  ECARD: { label: '电子卡', cls: 'bg-[var(--ok-soft)] text-[var(--ok-2)]' },
 };
 
 export const KOL_SETTLEMENT_STATUS: Record<string, Badge> = {
   DRAFT: { label: '待确认', cls: 'bg-slate-100 text-slate-600' },
-  CONFIRMED: { label: '已确认', cls: 'bg-blue-50 text-blue-700' },
-  PAID: { label: '已打款', cls: 'bg-emerald-50 text-emerald-700' },
+  CONFIRMED: { label: '已确认', cls: 'bg-[var(--info-soft)] text-[var(--info)]' },
+  PAID: { label: '已打款', cls: 'bg-[var(--ok-soft)] text-[var(--ok)]' },
   VOID: { label: '已作废', cls: 'bg-slate-100 text-slate-400 line-through' },
 };
 
 export const KOL_PROFILE_STATUS: Record<string, Badge> = {
-  ACTIVE: { label: '合作中', cls: 'bg-emerald-50 text-emerald-700' },
+  ACTIVE: { label: '合作中', cls: 'bg-[var(--ok-soft)] text-[var(--ok)]' },
   PAUSED: { label: '已暂停', cls: 'bg-slate-100 text-slate-500' },
 };
 
@@ -51,28 +51,28 @@ export const KOL_SETTLE_MODE: Record<string, string> = {
 
 /** 品牌回款状态：与「结算 PAID=已打款」不同义，别混用 */
 export const KOL_RECEIPT_STATUS: Record<string, Badge> = {
-  PENDING: { label: '未回款', cls: 'bg-rose-50 text-rose-700' },
-  PARTIAL: { label: '部分回款', cls: 'bg-amber-50 text-amber-700' },
-  RECEIVED: { label: '已回款', cls: 'bg-emerald-50 text-emerald-700' },
+  PENDING: { label: '未回款', cls: 'bg-[var(--danger-soft)] text-[var(--danger)]' },
+  PARTIAL: { label: '部分回款', cls: 'bg-[var(--warn-soft)] text-[var(--warn)]' },
+  RECEIVED: { label: '已回款', cls: 'bg-[var(--ok-soft)] text-[var(--ok)]' },
   WAIVED: { label: '免收', cls: 'bg-slate-100 text-slate-500' },
 };
 
 export const KOL_TODO_PRIORITY: Record<string, Badge> = {
-  HIGH: { label: '高', cls: 'bg-rose-50 text-rose-700' },
-  MEDIUM: { label: '中', cls: 'bg-amber-50 text-amber-700' },
+  HIGH: { label: '高', cls: 'bg-[var(--danger-soft)] text-[var(--danger)]' },
+  MEDIUM: { label: '中', cls: 'bg-[var(--warn-soft)] text-[var(--warn)]' },
   LOW: { label: '低', cls: 'bg-slate-100 text-slate-600' },
 };
 
 export const KOL_ASSET_SALE: Record<string, Badge> = {
-  KEEP: { label: '保留', cls: 'bg-blue-50 text-blue-700' },
-  SOLD: { label: '已售', cls: 'bg-emerald-50 text-emerald-700' },
+  KEEP: { label: '保留', cls: 'bg-[var(--info-soft)] text-[var(--info)]' },
+  SOLD: { label: '已售', cls: 'bg-[var(--ok-soft)] text-[var(--ok)]' },
 };
 
 /** 日历上三种事件来源的配色（与图例一致） */
 export const KOL_CALENDAR_KIND: Record<string, Badge> = {
-  ACCEPT: { label: '接单日', cls: 'bg-emerald-50 text-emerald-700' },
-  SUBMIT: { label: '交稿日', cls: 'bg-amber-50 text-amber-700' },
-  TODO: { label: '待办', cls: 'bg-blue-50 text-blue-700' },
+  ACCEPT: { label: '接单日', cls: 'bg-[var(--ok-soft)] text-[var(--ok)]' },
+  SUBMIT: { label: '交稿日', cls: 'bg-[var(--warn-soft)] text-[var(--warn)]' },
+  TODO: { label: '待办', cls: 'bg-[var(--info-soft)] text-[var(--info)]' },
 };
 
 export function kolBadge(table: Record<string, Badge>, key: string | null | undefined): Badge {

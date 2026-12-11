@@ -44,18 +44,32 @@ const reason = computed(() => {
 </script>
 
 <template>
-  <section class="mx-auto max-w-lg rounded-xl border border-slate-200 bg-white p-8 text-center shadow-sm">
-    <p class="text-4xl font-semibold text-slate-300">403</p>
-    <h1 class="mt-3 text-lg font-semibold text-slate-900">{{ reason.title }}</h1>
-    <p class="mt-2 text-sm leading-relaxed text-slate-500">{{ reason.detail }}</p>
+  <section class="flex min-h-dvh items-center justify-center bg-paper px-5">
+    <div class="w-full max-w-[420px] text-center">
+      <p class="font-serif text-[64px] leading-none text-[var(--line-strong)]">403</p>
+      <p class="kicker mt-2">No Access</p>
+      <h1 class="mt-2 font-serif text-[22px] leading-snug text-ink">{{ reason.title }}</h1>
+      <p class="mx-auto mt-3 max-w-[360px] text-[12.5px] leading-relaxed text-[var(--fg-3)]">{{ reason.detail }}</p>
 
-    <p v-if="session.user" class="mt-3 text-xs text-slate-500">
-      当前账号：{{ session.user.nickname || session.user.wechatId }}（{{ session.user.wechatId }}）
-    </p>
+      <p v-if="session.user" class="mt-4 inline-flex items-center gap-2 rounded-md border border-line bg-[var(--surface)] px-3 py-1.5 text-[11.5px] text-[var(--fg-4)]">
+        当前账号
+        <span class="text-ink-2">{{ session.user.nickname || session.user.wechatId }}</span>
+        <span class="text-[var(--fg-5)]">·</span>
+        <span>{{ session.user.wechatId }}</span>
+      </p>
 
-    <RouterLink :to="reason.action"
-      class="mt-5 inline-block rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">
-      {{ reason.actionText }}
-    </RouterLink>
+      <div class="mt-6 flex items-center justify-center gap-2">
+        <RouterLink :to="reason.action"
+          class="rounded-md bg-[var(--solid)] px-4 py-2 text-[12.5px] text-[var(--solid-fg)] transition hover:bg-[var(--solid-hover)]">
+          {{ reason.actionText }}
+        </RouterLink>
+        <RouterLink v-if="session.user" to="/login"
+          class="rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-4 py-2 text-[12.5px] text-ink-2 transition hover:border-ink">
+          换个账号
+        </RouterLink>
+      </div>
+
+      <p class="mt-8 text-[11px] text-[var(--fg-5)]">猫爪社 · 摄影会后台</p>
+    </div>
   </section>
 </template>

@@ -1,0 +1,444 @@
+/*
+ * 组件层：卡片 / 胶囊 / 表格 / 工具条 / 登录页
+ *
+ * 这里只准用 tokens.css 里的变量，不写色值 —— 否则主题与夜间模式会漏。
+ * 主题切换只改 :root 上的 data-theme / data-mode，本文件不变。
+ */
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  /* 中文正文用 palt 让字面更紧凑，标题再单独收紧字距 */
+  font-feature-settings: 'palt' 1;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 密集表格里性价比最高的一个改动：数字等宽后金额/积分/日期自然对齐成列 */
+table,
+.el-table,
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+::selection {
+  background: var(--selection-bg);
+  color: var(--fg);
+}
+
+/* 全站统一键盘焦点环：EP 组件之外的元素也有明确可达性反馈 */
+:where(a, button, [role='button'], summary):focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-ring);
+  border-radius: var(--radius-sm);
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border: 3px solid transparent;
+  background-clip: content-box;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scroll-thumb-hover);
+  background-clip: content-box;
+}
+
+/* ===== 组件层 ===== */
+
+/* 卡片：面 + 一根发丝线 + 一层很浅的投影 */
+.card {
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  padding: 16px;
+  box-shadow: var(--shadow-card);
+}
+
+/* 状态胶囊：圆点由 ::before 用 currentColor 画，颜色只来自变体 */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  border-radius: 999px;
+  padding: 3px 8px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 16px;
+}
+.chip::before {
+  content: '';
+  height: 6px;
+  width: 6px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0.62;
+}
+.chip-neutral {
+  background: var(--grey-100);
+  color: var(--grey-600);
+}
+.chip-muted {
+  background: var(--grey-100);
+  color: var(--grey-500);
+}
+.chip-brand {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.chip-ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.chip-warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.chip-danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.chip-gold {
+  background: var(--warn-soft);
+  color: var(--warn-2);
+}
+.chip-info {
+  background: var(--info-soft);
+  color: var(--info);
+}
+.chip-ink {
+  background: var(--solid);
+  color: var(--solid-fg);
+}
+.chip-ink::before {
+  background: var(--solid-fg);
+  opacity: 0.9;
+}
+
+/* 弹窗内表单分组：编号 + 标题 + 分组说明，替代原来的 <h4> 小标题 */
+.fsec {
+  overflow: hidden;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.fsec-h {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 10px;
+  row-gap: 4px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+  padding: 10px 16px;
+}
+.fsec-n {
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  color: var(--fg-5);
+}
+.fsec-t {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.fsec-d {
+  font-size: 11.5px;
+  color: var(--fg-4);
+}
+.fsec-b {
+  padding: 12px 16px;
+}
+
+/* 行内小图标按钮：统一 28px 触达区，hover 才出现淡底 */
+.icon-btn {
+  display: inline-flex;
+  height: 28px;
+  width: 28px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  color: var(--grey-500);
+  transition: color 0.15s, background-color 0.15s;
+}
+.icon-btn:hover {
+  background: var(--grey-100);
+  color: var(--fg);
+}
+
+/* 文本框里的 #tag 样式提示（编号类字段用等宽） */
+.mono {
+  font-family: var(--font-mono);
+}
+
+/* 分段切换（列表 / 联系表）：面内滑块 + 发丝线，比 el-radio-group 轻 */
+.seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  padding: 2px;
+}
+.seg-btn {
+  display: grid;
+  height: 24px;
+  width: 28px;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--grey-500);
+  transition: color 0.15s, background-color 0.15s;
+}
+.seg-btn:hover {
+  color: var(--fg);
+}
+.seg-btn.is-on {
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: var(--elev-1);
+}
+
+/* 表格行内动作：默认是「安静的文字」，hover 才浮现底色 */
+.row-act {
+  display: inline-flex;
+  height: 24px;
+  align-items: center;
+  border-radius: 6px;
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--grey-600);
+  transition: color 0.15s, background-color 0.15s;
+}
+.row-act:hover {
+  background: var(--grey-100);
+  color: var(--fg);
+}
+.row-act.is-on {
+  background: var(--accent-soft);
+  font-weight: 500;
+  color: var(--accent-ink);
+}
+.row-act.is-brand {
+  font-weight: 500;
+  color: var(--accent-ink);
+}
+.row-act.is-danger {
+  color: var(--danger);
+}
+.row-act.is-danger:hover {
+  background: var(--danger-soft);
+}
+
+/* ============================================================
+   通用数据表：原生 <table> 页面统一用 .dt
+   ============================================================ */
+.dt {
+  width: 100%;
+  text-align: left;
+  font-size: 13px;
+  border-collapse: collapse;
+}
+.dt thead th {
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+  padding: 9px 12px;
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--fg-4);
+  white-space: nowrap;
+}
+.dt tbody td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line-2);
+  vertical-align: top;
+}
+.dt tbody tr:last-child td {
+  border-bottom: 0;
+}
+.dt tbody tr:hover td {
+  background: var(--surface-2);
+}
+.dt tbody tr:hover td:first-child {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.dt .num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 批量选择条（勾选后出现） */
+.selbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  border: 1px solid var(--warn-line);
+  background: var(--warn-soft);
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  font-size: 12px;
+  color: var(--warn);
+}
+
+/* 名额占用（时段） pill */
+.seatpills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+.seatpill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 999px;
+  padding: 4px 11px;
+  font-size: 12px;
+  color: var(--fg-2);
+  transition: border-color 0.15s, color 0.15s, background-color 0.15s;
+}
+.seatpill:hover {
+  border-color: var(--line-strong);
+}
+.seatpill.is-on {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.seatpill .n {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 指标块（财务 / 驾驶舱 / 概览） */
+.statgrid {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(178px, 1fr));
+}
+.stat {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+}
+.stat .k {
+  font-size: 12px;
+  color: var(--fg-4);
+}
+.stat .v {
+  margin-top: 6px;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  font-variant-numeric: tabular-nums;
+}
+.stat .h {
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--fg-4);
+}
+.stat.is-alert {
+  border-color: var(--warn-line);
+  background: var(--warn-soft);
+}
+
+/* 单行筛选工具条：状态 / 关键词 / 日期 / 条数 / 重置 全部一行 */
+.filterbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.filterbar .el-form-item {
+  margin: 0 !important;
+}
+.filterbar .el-form-item__label {
+  padding-right: 6px !important;
+  font-size: 12px;
+  color: var(--fg-4);
+}
+.filterbar .el-input__wrapper,
+.filterbar .el-select__wrapper,
+.filterbar .el-date-editor.el-input__wrapper {
+  box-shadow: none;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.filterbar .el-form-item:last-child {
+  margin-left: auto !important;
+}
+
+/* 登录页：纸感输入 + 实心主按钮（登录是全站唯一的「无侧栏」页面） */
+.login-input .el-input__wrapper {
+  box-shadow: none;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  height: 42px;
+}
+.login-input .el-input__wrapper.is-focus {
+  border-color: var(--solid);
+}
+.login-cta.el-button {
+  height: 44px;
+  width: 100%;
+  background: var(--solid);
+  border-color: var(--solid);
+  color: var(--solid-fg);
+  font-size: 13.5px;
+  letter-spacing: 0.02em;
+}
+.login-cta.el-button:hover,
+.login-cta.el-button:focus {
+  background: var(--solid-hover);
+  border-color: var(--solid-hover);
+  color: var(--solid-fg);
+}
+
+/* 登录页复选框：勾选态用实心色，登录页里强调色只留给错误提示 */
+.login-check.el-checkbox {
+  height: auto;
+}
+.login-check .el-checkbox__label {
+  line-height: 1.5;
+}
+.login-check .el-checkbox__input.is-checked .el-checkbox__inner,
+.login-check .el-checkbox__input.is-indeterminate .el-checkbox__inner {
+  background-color: var(--solid);
+  border-color: var(--solid);
+}
+.login-check .el-checkbox__input.is-checked + .el-checkbox__label {
+  color: var(--fg-2);
+}
+
+/* 页面主标题：一条规则覆盖所有还没换成 PageHeader 的页面（KOL 侧与少量旧页） */
+.page-title {
+  font-family: var(--font-serif);
+  font-size: 22px;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  color: var(--fg);
+}
+
+/* 小号说明 / 字距标题，原本散落成 text-[11px] tracking-[0.18em] 的组合 */
+.kicker {
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--fg-4);
+}

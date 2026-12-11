@@ -11,6 +11,7 @@ import { useUiStore } from '../stores/ui';
 import { useSessionStore } from '../stores/session';
 import { emptyPage, loadAllPages } from '../utils/loadAll';
 import { EVENT_STATUS, metaOf, shortTime } from '../utils/labels';
+import PageHeader from '../components/ui/PageHeader.vue';
 
 const ui = useUiStore();
 const session = useSessionStore();
@@ -20,6 +21,14 @@ const events = ref<EventDto[]>([]);
 const counts = ref({ events: 0, registrations: 0, unpaid: 0, refunds: 0, openEvents: 0 });
 
 const roleText = computed(() => highestRoleLabel(session.roles) || '后台账号');
+
+/** 数字后面的量纲，一屏之内不用猜单位 */
+function unitOf(label: string): string {
+  if (label === '场次') return '场';
+  if (label === '报名') return '单';
+  if (label === '待收款') return '单';
+  return '单';
+}
 
 /** 概览卡片：cap 用 Capability 类型约束，权限名写错会在编译期报错（原先 as never 把检查关掉了） */
 const cards = computed(() => ([
@@ -87,79 +96,82 @@ onMounted(async () => {
 
 <template>
   <section>
-    <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
-      <div>
-        <h1 class="text-xl font-semibold text-slate-900">概览</h1>
-        <p class="mt-1 text-sm text-slate-500">欢迎回来，{{ session.user?.nickname }}</p>
-      </div>
-      <span class="rounded-full bg-slate-100 px-2.5 py-1 text-xs text-slate-600">{{ roleText }}</span>
-    </div>
+    <PageHeader eyebrow="总览" title="概览" :description="`欢迎回来，${session.user?.nickname ?? ''}`">
+      <span class="chip">{{ roleText }}</span>
+    </PageHeader>
 
+    <!-- 运营每天真正要看的四个数字 -->
     <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
       <RouterLink v-for="c in cards" :key="c.label" :to="c.to"
-        class="rounded-xl border p-4 transition hover:-translate-y-0.5 hover:shadow-sm"
-        :class="c.warn && c.value > 0 ? 'border-amber-300 bg-amber-50/50' : 'border-slate-200 bg-white'">
-        <p class="text-xs text-slate-500">{{ c.label }}</p>
-        <p class="mt-1.5 text-2xl font-semibold" :class="c.warn && c.value > 0 ? 'text-amber-700' : 'text-slate-900'">{{ loading ? '—' : c.value }}</p>
-        <p class="mt-0.5 text-xs text-slate-500">{{ c.hint }}</p>
+        class="stat" :class="c.warn && c.value > 0 ? 'is-alert' : ''">
+        <p class="kicker">{{ c.label }}</p>
+        <p class="mt-1.5 font-serif text-[32px] leading-none text-ink">
+          {{ loading ? '—' : c.value }}<span class="ml-1 font-sans text-[12px] font-normal text-slate-400">{{ unitOf(c.label) }}</span>
+        </p>
+        <p class="mt-2 text-[11.5px] text-slate-400">{{ c.hint }}</p>
       </RouterLink>
     </div>
 
     <div class="mt-4 grid gap-3 lg:grid-cols-2">
       <!-- 待办 -->
-      <div class="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 class="mb-2 text-sm font-semibold text-slate-900">待办</h2>
+      <div class="card">
+        <div class="flex items-center justify-between border-b border-[var(--line-2)] px-4 py-3">
+          <h2 class="font-serif text-[15px] text-ink">待办</h2>
+          <span class="kicker">{{ todos.length ? `${todos.length} 项` : '已清空' }}</span>
+        </div>
         <template v-if="todos.length">
           <RouterLink v-for="t in todos" :key="t.text" :to="t.to"
-            class="flex items-center justify-between border-t border-slate-100 py-2.5 text-sm text-slate-700 hover:text-blue-600">
+            class="flex items-center justify-between gap-4 border-b border-[var(--surface-2)] px-4 py-3 text-[13px] text-ink-2 last:border-0 hover:bg-[var(--surface-2)] hover:text-brand">
             <span>{{ t.text }}</span>
-            <span class="text-xs text-slate-500">去处理 →</span>
+            <span class="shrink-0 text-[11.5px] text-slate-400">去处理 →</span>
           </RouterLink>
         </template>
-        <p v-else class="py-6 text-center text-xs text-slate-500">暂时没有需要处理的待办</p>
+        <div v-else class="px-4 py-10 text-center">
+          <p class="font-serif text-[15px] text-ink">暂时没有需要处理的待办</p>
+          <p class="mt-1 text-[11.5px] text-slate-400">待收款与待审核退款都会出现在这里</p>
+        </div>
       </div>
 
       <!-- 快捷入口 -->
-      <div class="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 class="mb-2 text-sm font-semibold text-slate-900">快捷入口</h2>
-        <div class="flex flex-wrap gap-2">
-          <RouterLink v-if="session.can('admin:event:write')" to="/events?new=1"
-            class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-700 hover:border-blue-400 hover:text-blue-600">新建场次</RouterLink>
-          <RouterLink v-if="session.can('admin:vote:write')" to="/votes"
-            class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-700 hover:border-blue-400 hover:text-blue-600">配置投票</RouterLink>
-          <RouterLink v-if="session.can('admin:membership:grant')" to="/members"
-            class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-700 hover:border-blue-400 hover:text-blue-600">会员授予 / 导入</RouterLink>
-          <RouterLink v-if="session.can('admin:refund:review')" to="/finance?tab=refunds"
-            class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-700 hover:border-blue-400 hover:text-blue-600">审核退款</RouterLink>
+      <div class="card px-4 py-4">
+        <div class="mb-3 flex items-center justify-between">
+          <h2 class="font-serif text-[15px] text-ink">快捷入口</h2>
+          <span class="kicker">常用动作</span>
         </div>
-        <p class="mt-3 text-xs leading-relaxed text-slate-500">
+        <div class="flex flex-wrap gap-2">
+          <RouterLink v-if="session.can('admin:event:write')" to="/events?new=1" class="rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-3 py-1.5 text-[12px] text-ink-2 transition hover:border-ink hover:text-brand">新建场次</RouterLink>
+          <RouterLink v-if="session.can('admin:vote:write')" to="/votes" class="rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-3 py-1.5 text-[12px] text-ink-2 transition hover:border-ink hover:text-brand">配置投票</RouterLink>
+          <RouterLink v-if="session.can('admin:membership:grant')" to="/members" class="rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-3 py-1.5 text-[12px] text-ink-2 transition hover:border-ink hover:text-brand">会员授予 / 导入</RouterLink>
+          <RouterLink v-if="session.can('admin:refund:review')" to="/finance?tab=refunds" class="rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-3 py-1.5 text-[12px] text-ink-2 transition hover:border-ink hover:text-brand">审核退款</RouterLink>
+        </div>
+        <p class="mt-4 border-t border-[var(--line-2)] pt-3 text-[11.5px] leading-relaxed text-[var(--fg-4)]">
           积分为站内权益记录，不可购买、不可兑现；会员登记按等级结算积分，普通用户登记后在「报名管理」确认到场。
         </p>
       </div>
     </div>
 
     <!-- 近期场次：把首页下半屏用起来，运营不用先跳场次页才能看排期 -->
-    <div v-if="session.can('admin:event:write')" class="mt-4 overflow-hidden rounded-xl border border-slate-200 bg-white">
-      <div class="flex items-center justify-between border-b border-slate-100 px-4 py-3">
-        <h2 class="text-sm font-semibold text-slate-900">近期场次</h2>
-        <RouterLink to="/events" class="text-xs text-blue-600 hover:underline">全部场次 →</RouterLink>
+    <div v-if="session.can('admin:event:write')" class="card mt-4 overflow-hidden">
+      <div class="flex items-center justify-between border-b border-[var(--line-2)] px-4 py-3">
+        <h2 class="font-serif text-[15px] text-ink">近期场次</h2>
+        <RouterLink to="/events" class="text-[12px] text-brand hover:underline">全部场次 →</RouterLink>
       </div>
-      <p v-if="loading" class="px-4 py-8 text-center text-xs text-slate-500">加载中…</p>
-      <p v-else-if="!upcoming.length" class="px-4 py-8 text-center text-xs text-slate-500">暂无待进行的场次</p>
+      <p v-if="loading" class="px-4 py-8 text-center text-[12px] text-slate-400">加载中…</p>
+      <p v-else-if="!upcoming.length" class="px-4 py-8 text-center text-[12px] text-slate-400">暂无待进行的场次</p>
       <template v-else>
         <RouterLink v-for="u in upcoming" :key="u.session.id" to="/events"
-          class="flex items-center justify-between gap-3 border-b border-slate-50 px-4 py-3 last:border-0 hover:bg-slate-50/60">
+          class="grid grid-cols-[1fr_auto] items-center gap-4 border-b border-[var(--surface-2)] px-4 py-2.5 last:border-0 hover:bg-[var(--surface-2)]">
           <div class="min-w-0">
-            <p class="truncate text-sm text-slate-800">{{ u.event.title }}</p>
-            <p class="mt-0.5 text-xs text-slate-500">
+            <p class="clamp-1 text-[13px] text-ink">{{ u.event.title }}</p>
+            <p class="mt-0.5 text-[11.5px] text-slate-400">
               {{ u.session.label }} · {{ shortTime(u.session.startAt) }}–{{ shortTime(u.session.endAt) }}
             </p>
           </div>
-          <div class="flex shrink-0 items-center gap-2">
-            <span class="whitespace-nowrap rounded-full px-2 py-0.5 text-xs" :class="metaOf(EVENT_STATUS, u.event.displayStatus).cls">
+          <div class="flex shrink-0 items-center gap-2.5">
+            <span class="chip" :class="metaOf(EVENT_STATUS, u.event.displayStatus).cls">
               {{ metaOf(EVENT_STATUS, u.event.displayStatus).label }}
             </span>
-            <span class="whitespace-nowrap text-xs" :class="u.session.capacityUsed >= u.session.capacity ? 'text-rose-600' : 'text-slate-500'">
+            <span class="whitespace-nowrap text-[11.5px]" :class="u.session.capacityUsed >= u.session.capacity ? 'text-brand' : 'text-slate-400'">
               {{ u.session.capacityUsed >= u.session.capacity ? '已满' : `余 ${u.session.capacity - u.session.capacityUsed} 位` }}
             </span>
           </div>

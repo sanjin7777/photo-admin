@@ -19,6 +19,8 @@ const logoUrl = `${import.meta.env.BASE_URL}logo.jpg`;
 const router = useRouter(); const route = useRoute();
 const session = useSessionStore(); const ui = useUiStore();
 
+const submitting = ref(false);
+
 /**
  * 「记住账号密码」：勾选后账号与密码存本机，下次进登录页自动预填。
  *
@@ -30,12 +32,16 @@ const rememberSupported = ref(true);
 
 onMounted(() => {
   const store = browserRememberStore();
-  if (!store) { rememberSupported.value = false; return; }
-  const saved = readRememberedLogin({ store });
-  if (!saved) return;
-  account.value = saved.wechatId;
-  password.value = saved.password;
-  remember.value = true;
+  if (store) {
+    const saved = readRememberedLogin({ store });
+    if (saved) {
+      account.value = saved.wechatId;
+      password.value = saved.password;
+      remember.value = true;
+    }
+  } else {
+    rememberSupported.value = false;
+  }
 });
 
 /** 勾选即写、取消即抹：不留「关了勾选密码还在」的中间态 */
@@ -69,6 +75,7 @@ function safeRedirect(raw: unknown): string {
  * 表现为「点了登录但没有任何请求发出」，所以这里同时做内联错误提示便于定位。
  */
 async function submit(): Promise<void> {
+  if (submitting.value) return;
   errorText.value = '';
   const parsed = loginSchema.safeParse({ wechatId: account.value, password: password.value });
   if (!parsed.success) {
@@ -77,6 +84,7 @@ async function submit(): Promise<void> {
     ui.notify(msg, 'warning');
     return;
   }
+  submitting.value = true;
   try {
     // 凭证由服务端 Set-Cookie 下发，前端不接触 token
     await api.auth.login(parsed.data);
@@ -101,47 +109,89 @@ async function submit(): Promise<void> {
     await router.push(target === '/' ? landing : target);
   } catch {
     // 业务错误已由 http.onError 统一弹 ElMessage
+  } finally {
+    submitting.value = false;
   }
 }
 </script>
 
 <template>
-  <section class="mx-auto flex min-h-dvh max-w-md flex-col justify-center px-5">
-    <div class="mb-6 flex items-center gap-3">
-      <img :src="logoUrl" alt="猫爪社摄影会" class="h-12 w-12 rounded-2xl object-cover ring-1 ring-slate-200" />
-      <div>
-        <h1 class="text-2xl font-semibold text-slate-900">猫爪社摄影会</h1>
-        <p class="text-sm text-slate-500">管理后台 · 管理员 / 运营 / KOL运营 / 财务登录</p>
+  <section class="grid min-h-dvh bg-paper lg:grid-cols-[1.05fr_1fr]">
+    <!-- 左：影棚门厅。窄屏隐藏，把首屏留给表单 -->
+    <div class="linen relative hidden flex-col justify-between overflow-hidden border-r border-line bg-[var(--surface-3)] px-12 py-12 lg:flex">
+      <div class="flex items-center gap-3">
+        <img :src="logoUrl" alt="猫爪社摄影会" class="h-10 w-10 rounded-xl object-cover ring-1 ring-[var(--line-strong)]" />
+        <div>
+          <p class="text-[13px] font-medium text-ink">猫爪社摄影会</p>
+          <p class="text-[11.5px] text-[var(--fg-4)]">管理后台</p>
+        </div>
+      </div>
+
+      <div class="max-w-[420px]">
+        <p class="kicker">Studio / Since 2025</p>
+        <h1 class="mt-3 font-serif text-[34px] leading-[1.35] text-ink">
+          把每一场拍摄，<br />记得清清楚楚。
+        </h1>
+      </div>
+
+      <div class="flex items-center justify-between text-[11px] text-[var(--fg-4)]">
+        <span>管理员 · 运营 · KOL 商务 · 财务</span>
+        <span class="w-10 border-t border-[var(--line-strong)]"></span>
       </div>
     </div>
-    <div class="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <el-form @submit.prevent>
-        <el-form-item>
-          <el-input v-model="account" size="large" placeholder="微信号" autocomplete="username"
-            clearable @keyup.enter="submit" />
-        </el-form-item>
-        <el-form-item>
-          <el-input v-model="password" type="password" size="large" placeholder="密码"
-            autocomplete="current-password" show-password @keyup.enter="submit" />
-        </el-form-item>
-        <el-form-item class="!mb-3">
-          <el-checkbox :model-value="remember" :disabled="!rememberSupported"
+
+    <!-- 右：登录表单 -->
+    <div class="flex items-center justify-center px-5 py-14">
+      <div class="w-full max-w-[372px]">
+        <div class="mb-6 flex items-center gap-3 lg:hidden">
+          <img :src="logoUrl" alt="猫爪社摄影会" class="h-10 w-10 rounded-xl object-cover ring-1 ring-[var(--line-strong)]" />
+          <div>
+            <p class="text-[13px] font-medium text-ink">猫爪社摄影会</p>
+            <p class="text-[11.5px] text-[var(--fg-4)]">管理后台</p>
+          </div>
+        </div>
+
+        <p class="kicker">Admin Access</p>
+        <h2 class="mt-2 font-serif text-[26px] text-ink">登录后台</h2>
+        <p class="mt-1.5 text-[12px] text-[var(--fg-4)]">账号为微信号；只有具备后台角色的账号可进入。</p>
+
+        <el-form class="mt-6 space-y-4" :aria-busy="submitting" @submit.prevent>
+          <div>
+            <p class="kicker mb-1.5">微信号</p>
+            <el-input v-model="account" size="large" placeholder="例如 admin_catpaw" autocomplete="username"
+              clearable class="login-input" @keyup.enter="submit" />
+          </div>
+          <div>
+            <p class="kicker mb-1.5">密码</p>
+            <el-input v-model="password" type="password" size="large" placeholder="输入密码"
+              autocomplete="current-password" show-password class="login-input" @keyup.enter="submit" />
+          </div>
+
+          <el-checkbox :model-value="remember" :disabled="!rememberSupported" class="login-check !h-auto !items-start"
             @change="onRememberChange($event as boolean)">
-            记住账号密码
-            <span class="ml-1 text-xs text-slate-500">
-              {{ rememberSupported ? '（下次进入自动填写，仅限私人设备）' : '（此浏览器禁用了本地存储，无法记住）' }}
+            <span class="text-[12px] text-ink-2">在这台设备上记住账号密码</span>
+            <span class="ml-1 block text-[11px] text-[var(--fg-4)]">
+              {{ rememberSupported ? '下次进入自动填写，仅限私人设备' : '此浏览器禁用了本地存储，无法记住' }}
             </span>
           </el-checkbox>
-        </el-form-item>
-        <el-alert v-if="errorText" :title="errorText" type="error" :closable="false" show-icon class="!mb-3" />
-        <el-button type="primary" native-type="button" size="large" class="w-full" @click="submit">登录</el-button>
-      </el-form>
-      <p class="text-xs leading-relaxed text-slate-500">
-        只有具备后台角色的账号可进入；登录后按权限落在「摄影会」或「KOL 商务」，两边都有则显示切换器。
-      </p>
+
+          <div>
+            <el-alert v-if="errorText" :title="errorText" type="error" :closable="false" show-icon class="!mb-0" />
+          </div>
+
+          <div class="login-cta-wrap">
+            <el-button type="primary" native-type="button" size="large" class="login-cta" :loading="submitting"
+              @click="submit">
+              {{ submitting ? '正在进入' : '登录' }}
+            </el-button>
+          </div>
+        </el-form>
+
+        <div class="mt-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-line pt-3 text-[11px] text-[var(--fg-4)]">
+          <span>忘记密码请联系系统维护人员重置</span>
+          <span class="lg:hidden">登录后按权限落在「摄影会」或「KOL 商务」</span>
+        </div>
+      </div>
     </div>
-    <p class="mt-4 text-center text-xs text-slate-500">
-      账号为<b>微信号</b>；忘记密码请联系系统维护人员重置。
-    </p>
   </section>
 </template>

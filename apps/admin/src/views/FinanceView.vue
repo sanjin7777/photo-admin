@@ -6,6 +6,8 @@ import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import type { BalanceTransactionDto, RefundOrderDto } from '@photo/shared';
 import { balanceAdjustmentSchema, labelOf, pointsToCent, BALANCE_BIZ_TYPES } from '@photo/shared';
+import PageHeader from '../components/ui/PageHeader.vue';
+import EmptyState from '../components/ui/EmptyState.vue';
 import { api } from '../api';
 import { useUiStore } from '../stores/ui';
 import { useSessionStore } from '../stores/session';
@@ -66,6 +68,26 @@ const refundDateRange = computed<string[] | null>({
     refundDateTo.value = v?.[1] ?? '';
   },
 });
+/** 取消审核：是否处于筛选态（决定「重置」是否可点） */
+const refundFiltered = computed(() => Boolean(refundStatus.value || refundKeyword.value.trim() || refundDateFrom.value));
+/** 积分流水：同上 */
+const txnFiltered = computed(() => Boolean(txnBizType.value || txnKeyword.value.trim() || txnDateFrom.value));
+
+/** 一键清空取消审核的三个筛选条件 */
+function resetRefundFilter(): void {
+  refundStatus.value = '';
+  refundKeyword.value = '';
+  refundDateFrom.value = '';
+  refundDateTo.value = '';
+}
+/** 一键清空积分流水的三个筛选条件 */
+function resetTxnFilter(): void {
+  txnBizType.value = '';
+  txnKeyword.value = '';
+  txnDateFrom.value = '';
+  txnDateTo.value = '';
+}
+
 const txnDateRange = computed<string[] | null>({
   get: () => (txnDateFrom.value && txnDateTo.value
     ? [txnDateFrom.value, txnDateTo.value]
@@ -199,8 +221,8 @@ async function review(order: RefundOrderDto, approve: boolean): Promise<void> {
 /** 退款方式标识：积分支付回充积分，线下支付需线下退款（不回充） */
 function refundChannel(r: RefundOrderDto): { label: string; cls: string } {
   return r.paymentStatus === 'NOT_REQUIRED'
-    ? { label: '积分回充', cls: 'text-emerald-600' }
-    : { label: '线下退款', cls: 'text-amber-600' };
+    ? { label: '积分回充', cls: 'text-[var(--ok)]' }
+    : { label: '线下退款', cls: 'text-[var(--warn)]' };
 }
 
 /**
@@ -212,8 +234,8 @@ function refundChannel(r: RefundOrderDto): { label: string; cls: string } {
 function settleStateOf(r: RefundOrderDto): { label: string; cls: string } | null {
   if (r.status !== 'REFUNDED') return null;
   return r.settledAt
-    ? { label: '资金已落定', cls: 'text-emerald-600' }
-    : { label: '待线下退款', cls: 'text-rose-600' };
+    ? { label: '资金已落定', cls: 'text-[var(--ok)]' }
+    : { label: '待线下退款', cls: 'text-[var(--danger)]' };
 }
 
 /** 已批准但线下尚未退款的单子才需要人工登记 */
@@ -278,23 +300,21 @@ async function submitAdjust(): Promise<void> {
 
 <template>
   <section>
-    <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <h1 class="text-xl font-semibold text-slate-900">积分与权益</h1>
-        <p class="mt-1 text-sm text-slate-500">积分为站内权益记录，不可购买、不可转让、不可兑现；所有变更落流水，不可直接改账户。</p>
-      </div>
-      <div class="flex gap-2">
-        <el-button v-if="session.can('admin:balance:adjust:request')" type="primary" @click="openAdjust">发起调账</el-button>
-      </div>
-    </div>
+    <PageHeader
+      eyebrow="财务 · 积分"
+      title="积分与权益"
+      description="积分为站内权益记录，不可购买、不可转让、不可兑现；所有变更落流水，不可直接改账户。"
+    >
+      <el-button v-if="session.can('admin:balance:adjust:request')" type="primary" @click="openAdjust">发起调账</el-button>
+    </PageHeader>
 
     <el-tabs v-model="tab">
       <!-- 取消登记审核 -->
       <el-tab-pane name="refunds">
         <template #label>
-          取消审核<span v-if="pendingTotal" class="ml-1 rounded-full bg-amber-100 px-1.5 text-[11px] text-amber-700">{{ pendingTotal }}</span>
+          取消审核<span v-if="pendingTotal" class="ml-1.5 rounded-full bg-brand-50 px-1.5 text-[11px] font-medium text-brand">{{ pendingTotal }}</span>
         </template>
-        <el-form inline class="mb-3 rounded-xl border border-slate-200 bg-white p-3">
+        <el-form inline class="mb-3 filterbar card px-3 py-2">
           <el-form-item label="状态">
             <el-select v-model="refundStatus" placeholder="全部状态" clearable class="!w-44">
               <el-option label="待审核" value="REQUESTED" />
@@ -314,63 +334,67 @@ async function submitAdjust(): Promise<void> {
               format="YYYY-MM-DD" value-format="YYYY-MM-DD" class="!w-64" />
           </el-form-item>
           <el-form-item>
-            <span class="text-xs text-slate-500">共 {{ refundTotal }} 条</span>
+            <span class="kicker">共 {{ refundTotal }} 条</span>
+          </el-form-item>
+          <el-form-item>
+            <el-button link size="small" :disabled="!refundFiltered" @click="resetRefundFilter">重置</el-button>
           </el-form-item>
         </el-form>
-        <div class="overflow-hidden rounded-xl border border-slate-200 bg-white">
-          <table class="hidden w-full text-left text-sm md:table">
-            <thead class="bg-slate-50 text-xs text-slate-500">
+        <div class="overflow-hidden card">
+          <table class="dt hidden md:table">
+            <thead>
               <tr>
-                <th class="px-3 py-2.5 font-medium">申请单</th>
-                <th class="px-3 py-2.5 font-medium">申请人</th>
-                <th class="px-3 py-2.5 font-medium">场次 / 报名</th>
-                <th class="px-3 py-2.5 font-medium">积分</th>
-                <th class="px-3 py-2.5 font-medium">申请时间</th>
-                <th class="px-3 py-2.5 font-medium">状态</th>
-                <th class="px-3 py-2.5 text-right font-medium">操作</th>
+                <th style="width: 72px">申请单</th>
+                <th>申请人</th>
+                <th style="width: 238px">场次 / 报名</th>
+                <th style="width: 96px">积分</th>
+                <th style="width: 104px">申请时间</th>
+                <th style="width: 108px">状态</th>
+                <th class="text-right" style="width: 132px">操作</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="r in visibleRefunds" :key="r.id" class="border-t border-slate-100 hover:bg-slate-50/60">
-                <td class="px-3 py-2.5 font-medium text-slate-900">#{{ r.id }}</td>
-                <td class="px-3 py-2.5">
-                  <p class="text-slate-800">{{ personLabel(r.requesterNickname, r.requesterWechatId, r.requestedBy, { withWechat: false }) }}</p>
-                  <p class="text-xs text-slate-500">{{ r.requesterWechatId ? `微信号 ${r.requesterWechatId}` : `用户 #${r.requestedBy}` }}</p>
+              <tr v-for="r in visibleRefunds" :key="r.id">
+                <td class="whitespace-nowrap font-mono text-[12px] text-[var(--fg-4)]">#{{ r.id }}</td>
+                <td>
+                  <p class="text-[13px] font-medium text-ink">{{ personLabel(r.requesterNickname, r.requesterWechatId, r.requestedBy, { withWechat: false }) }}</p>
+                  <p class="text-[11.5px] text-slate-400">{{ r.requesterWechatId ? `@${r.requesterWechatId}` : `用户 #${r.requestedBy}` }}</p>
                 </td>
-                <td class="px-3 py-2.5">
-                  <p class="text-slate-800">{{ r.eventTitle ?? (r.eventId ? `场次 #${r.eventId}` : '场次未知') }}</p>
-                  <p class="text-xs text-slate-500">
+                <td>
+                  <p class="clamp-1 text-[13px] text-ink-2">{{ r.eventTitle ?? (r.eventId ? `场次 #${r.eventId}` : '场次未知') }}</p>
+                  <p class="clamp-1 text-[11.5px] text-slate-400">
                     {{ r.sessionLabel ?? '时段未知' }}<template v-if="r.sessionStartAt"> · {{ shortTime(r.sessionStartAt) }}</template>
-                    · 报名 #{{ r.registrationId }}
+                    <span class="text-slate-300"> · </span>报名 #{{ r.registrationId }}
                   </p>
                 </td>
-                <td class="px-3 py-2.5 font-medium text-slate-900">
-                  {{ points(r.amountCent) }}
-                  <p class="text-xs font-normal" :class="refundChannel(r).cls">{{ refundChannel(r).label }}</p>
+                <td class="whitespace-nowrap">
+                  <p class="text-[13px] font-medium text-ink">{{ points(r.amountCent) }}</p>
+                  <p class="text-[11px]" :class="refundChannel(r).cls">{{ refundChannel(r).label }}</p>
                 </td>
-                <td class="px-3 py-2.5 text-xs text-slate-500">{{ shortTime(r.createdAt) }}</td>
-                <td class="whitespace-nowrap px-3 py-2.5">
-                  <span class="rounded-full px-2 py-0.5 text-xs" :class="metaOf(REFUND_STATUS, r.status).cls">
-                    {{ metaOf(REFUND_STATUS, r.status).label }}
-                  </span>
+                <td class="whitespace-nowrap text-[12px] text-slate-500">{{ shortTime(r.createdAt) }}</td>
+                <td class="whitespace-nowrap">
+                  <span class="chip" :class="metaOf(REFUND_STATUS, r.status).cls">{{ metaOf(REFUND_STATUS, r.status).label }}</span>
                   <!-- 对账口径：已通过但资金未落定的线下退款要显式标出来 -->
-                  <p v-if="settleStateOf(r)" class="mt-1 text-xs" :class="settleStateOf(r)!.cls">{{ settleStateOf(r)!.label }}</p>
+                  <p v-if="settleStateOf(r)" class="mt-1 text-[11px]" :class="settleStateOf(r)!.cls">{{ settleStateOf(r)!.label }}</p>
                 </td>
-                <td class="px-3 py-2.5 text-right whitespace-nowrap">
+                <td class="whitespace-nowrap text-right">
                   <template v-if="r.status === 'REQUESTED'">
-                    <el-button size="small" type="primary" @click="review(r, true)">通过</el-button>
-                    <el-button size="small" text type="danger" @click="review(r, false)">驳回</el-button>
+                    <el-button link type="primary" size="small" @click="review(r, true)">通过</el-button>
+                    <el-button link size="small" class="text-slate-500" @click="review(r, false)">驳回</el-button>
                   </template>
-                  <el-button v-else-if="needSettle(r)" size="small" :loading="settling === r.id" @click="settle(r)">
+                  <el-button v-else-if="needSettle(r)" link size="small" :loading="settling === r.id" @click="settle(r)">
                     登记已处理
                   </el-button>
-                  <span v-else class="text-xs text-slate-300">—</span>
+                  <span v-else class="text-[12px] text-slate-300">—</span>
                 </td>
               </tr>
               <tr v-if="!loading && !visibleRefunds.length">
-                <td colspan="7" class="px-3 py-14 text-center">
-                  <p class="text-sm text-slate-600">{{ refunds.length ? '没有符合筛选条件的申请单' : '没有取消申请' }}</p>
-                  <p class="mt-1 text-xs text-slate-500">取消已登记的记录后自动生成申请单：审核通过后积分回充账户</p>
+                <td colspan="7" class="!py-8">
+                  <EmptyState icon="wallet"
+                    :title="refunds.length ? '没有符合筛选条件的申请单' : '没有取消申请'"
+                    description="取消已登记的报名后自动生成申请单：审核通过后积分回充账户。">
+                    <el-button v-if="refunds.length" @click="resetRefundFilter">清空筛选</el-button>
+                  </EmptyState>
                 </td>
               </tr>
             </tbody>
@@ -411,7 +435,7 @@ async function submitAdjust(): Promise<void> {
 
       <!-- 积分流水 -->
       <el-tab-pane label="积分流水" name="txns">
-        <el-form inline class="mb-3 rounded-xl border border-slate-200 bg-white p-3">
+        <el-form inline class="mb-3 filterbar card px-3 py-2">
           <el-form-item label="业务">
             <el-select v-model="txnBizType" placeholder="全部业务" clearable class="!w-40">
               <el-option v-for="b in BALANCE_BIZ_TYPES" :key="b" :label="labelOf(b)" :value="b" />
@@ -427,41 +451,46 @@ async function submitAdjust(): Promise<void> {
               format="YYYY-MM-DD" value-format="YYYY-MM-DD" class="!w-64" />
           </el-form-item>
           <el-form-item>
-            <span class="text-xs text-slate-500">共 {{ txnTotal }} 条</span>
+            <span class="kicker">共 {{ txnTotal }} 条</span>
+          </el-form-item>
+          <el-form-item>
+            <el-button link size="small" :disabled="!txnFiltered" @click="resetTxnFilter">重置</el-button>
           </el-form-item>
         </el-form>
-        <div class="overflow-hidden rounded-xl border border-slate-200 bg-white">
-          <table class="hidden w-full text-left text-sm md:table">
-            <thead class="bg-slate-50 text-xs text-slate-500">
+        <div class="overflow-hidden card">
+          <table class="dt hidden md:table">
+            <thead>
               <tr>
-                <th class="px-3 py-2.5 font-medium">流水</th>
-                <th class="px-3 py-2.5 font-medium">用户</th>
-                <th class="px-3 py-2.5 font-medium">业务</th>
-                <th class="px-3 py-2.5 font-medium">方向</th>
-                <th class="px-3 py-2.5 font-medium">积分</th>
-                <th class="px-3 py-2.5 font-medium">时间</th>
+                <th style="width: 78px">流水</th>
+                <th>用户</th>
+                <th style="width: 128px">业务</th>
+                <th style="width: 92px">方向</th>
+                <th style="width: 100px">积分</th>
+                <th style="width: 112px">时间</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="t in visibleTxns" :key="t.id" class="border-t border-slate-100">
-                <td class="px-3 py-2.5 text-slate-500">#{{ t.id }}</td>
-                <td class="px-3 py-2.5">
-                  <p class="font-medium text-slate-800">{{ personLabel(t.accountNickname, t.accountWechatId, t.accountUserId, { withWechat: false }) }}</p>
-                  <p class="text-xs text-slate-500">{{ t.accountWechatId ? `微信号 ${t.accountWechatId}` : `用户 #${t.accountUserId}` }}</p>
+              <tr v-for="t in visibleTxns" :key="t.id">
+                <td class="whitespace-nowrap font-mono text-[12px] text-[var(--fg-4)]">#{{ t.id }}</td>
+                <td>
+                  <p class="text-[13px] font-medium text-ink">{{ personLabel(t.accountNickname, t.accountWechatId, t.accountUserId, { withWechat: false }) }}</p>
+                  <p class="text-[11.5px] text-slate-400">{{ t.accountWechatId ? `@${t.accountWechatId}` : `用户 #${t.accountUserId}` }}</p>
                 </td>
-                <td class="px-3 py-2.5 text-slate-600">{{ labelOf(t.bizType) }}</td>
-                <td class="whitespace-nowrap px-3 py-2.5">
-                  <span class="rounded-full px-2 py-0.5 text-xs" :class="metaOf(TXN_DIRECTION, t.direction).cls">
-                    {{ metaOf(TXN_DIRECTION, t.direction).label }}
-                  </span>
+                <td class="text-[12.5px] text-ink-2">{{ labelOf(t.bizType) }}</td>
+                <td class="whitespace-nowrap">
+                  <span class="chip" :class="metaOf(TXN_DIRECTION, t.direction).cls">{{ metaOf(TXN_DIRECTION, t.direction).label }}</span>
                 </td>
-                <td class="px-3 py-2.5 font-medium" :class="t.direction === 'IN' || t.direction === 'UNFREEZE' ? 'text-emerald-600' : 'text-slate-900'">
+                <td class="whitespace-nowrap text-[13px] font-medium" :class="t.direction === 'IN' || t.direction === 'UNFREEZE' ? 'text-[var(--ok)]' : 'text-ink'">
                   {{ points(t.amountCent) }}
                 </td>
-                <td class="px-3 py-2.5 text-xs text-slate-500">{{ shortTime(t.createdAt) }}</td>
+                <td class="whitespace-nowrap text-[12px] text-slate-500">{{ shortTime(t.createdAt) }}</td>
               </tr>
               <tr v-if="!loading && !visibleTxns.length">
-                <td colspan="6" class="px-3 py-14 text-center text-sm text-slate-500">{{ txns.length ? '没有符合筛选条件的流水' : '暂无流水' }}</td>
+                <td colspan="6" class="!py-8">
+                  <EmptyState icon="list"
+                    :title="txns.length ? '没有符合筛选条件的流水' : '暂无流水'"
+                    :description="txns.length ? '换个业务类型或时间范围再试。' : '报名冻结、退款回充、后台调账都会在这里留下一条记录。'" />
+                </td>
               </tr>
             </tbody>
           </table>
@@ -472,7 +501,7 @@ async function submitAdjust(): Promise<void> {
                 <p class="text-sm text-slate-800">{{ labelOf(t.bizType) }}</p>
                 <p class="text-xs text-slate-500">{{ personLabel(t.accountNickname, t.accountWechatId, t.accountUserId) }} · {{ shortTime(t.createdAt) }}</p>
               </div>
-              <span class="text-sm font-medium" :class="t.direction === 'IN' || t.direction === 'UNFREEZE' ? 'text-emerald-600' : 'text-slate-900'">
+              <span class="text-sm font-medium" :class="t.direction === 'IN' || t.direction === 'UNFREEZE' ? 'text-[var(--ok)]' : 'text-slate-900'">
                 {{ points(t.amountCent) }}
               </span>
             </div>
@@ -488,10 +517,10 @@ async function submitAdjust(): Promise<void> {
             @size-change="(s) => changeTxnPageSize(s)"
           />
         </div>
-        <p class="mt-2 text-xs text-slate-500">
+        <p class="mt-2 text-[11.5px] leading-relaxed text-[var(--fg-4)]">
           方向说明：入账＝充值/发放增加可用积分；冻结（预扣）＝报名时先占用可用积分；解冻（退回）＝取消报名后退回可用积分；扣款（结算）＝活动结束正式出账。数值恒为正数，方向由标签表示。
         </p>
-        <p class="mt-1 text-xs text-slate-500">流水 append-only；账户积分为物化值，需定期按流水重算对账。</p>
+        <p class="mt-1 text-[11.5px] text-[var(--fg-4)]">流水 append-only；账户积分为物化值，需定期按流水重算对账。</p>
       </el-tab-pane>
     </el-tabs>
 

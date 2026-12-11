@@ -1,0 +1,375 @@
+/*
+ * 设计令牌：主题（theme）× 明暗（mode）的唯一真源
+ *
+ * 规则：
+ *   1. 只有这个文件里允许出现色值；页面里一律用 var(--x) / 语义 class。
+ *   2. 主题用 data-theme 切换，明暗用 data-mode 切换，两者正交，共 2×N 套。
+ *   3. 组件层（theme.css）、Element Plus（element-theme.css）、图表（CkChart）
+ *      全部从这里的令牌派生，所以新增主题只需要加一个 data-theme 块。
+ *
+ * 命名：
+ *   --bg / --surface 系列  = 背景与层级面
+ *   --line 系列            = 描边
+ *   --fg 系列              = 文字（1 最重 … 5 最弱）
+ *   --solid 系列           = 实心按钮（浅色模式下是墨，深色模式下是纸）
+ *   --accent 系列          = 强调色（品牌 / 链接 / 当前选中）
+ *   --ok / --warn / --danger / --info = 状态四色，每个都有 fg / soft / line 三档
+ *   --chart-N              = 图表色板
+ */
+
+/* ============================================================
+   纸质影棚 · 浅色（默认）
+   ============================================================ */
+:root,
+:root[data-theme='paper'][data-mode='light'] {
+  color-scheme: light;
+
+  --bg: #faf9f7;
+  --surface: #ffffff;
+  --surface-2: #fbfaf7;
+  --surface-3: #f4f1ea;
+  --surface-sunken: #f6f3ed;
+
+  --line: #e8e3db;
+  --line-2: #efebe4;
+  --line-strong: #d8d1c6;
+
+  --fg: #1a1815;
+  --fg-2: #3f3a35;
+  --fg-3: #6e6862;
+  --fg-4: #8a857c;
+  --fg-5: #b5aea2;
+
+  --solid: #1a1815;
+  --solid-hover: #2a2622;
+  --solid-fg: #ffffff;
+  --accent-solid: #e11d48;
+  --ok-solid: #0f766e;
+  --danger-solid: #b4515e;
+  --info-solid: #44536b;
+
+  --accent: #e11d48;
+  --accent-ink: #be123c;
+  --accent-soft: #fff1f3;
+  --accent-line: #f7d3da;
+  --accent-ring: rgba(225, 29, 72, 0.18);
+  --selection-bg: #ffe4e8;
+
+  --ok: #15803d;
+  --ok-2: #0f766e;
+  --ok-soft: #eef7f0;
+  --ok-line: #d5e6d8;
+  --warn: #b45309;
+  --warn-2: #a16207;
+  --warn-soft: #fdf5e6;
+  --warn-line: #eed9b8;
+  --danger: #b91c1c;
+  --danger-2: #9b3b3b;
+  --danger-soft: #fdefef;
+  --danger-line: #f0d3d3;
+  --info: #44536b;
+  --info-soft: #edf1f7;
+  --info-line: #dde4ee;
+
+  /* 暖灰阶：替换 Tailwind slate，深色模式下整条反转，页面无需改类名 */
+  --grey-50: #faf9f7;
+  --grey-100: #f5f2ed;
+  --grey-200: #e8e3db;
+  --grey-300: #d6cfc4;
+  --grey-400: #a9a196;
+  --grey-500: #82796f;
+  --grey-600: #6f6a63;
+  --grey-700: #4e4842;
+  --grey-800: #3f3a35;
+  --grey-900: #2a2621;
+  --grey-950: #1a1815;
+
+  --chart-1: #2a2622;
+  --chart-2: #a16207;
+  --chart-3: #0f766e;
+  --chart-4: #be123c;
+  --chart-5: #8a7e6e;
+  --chart-6: #cbbfa9;
+  --chart-grid: #f1ede6;
+  --chart-axis: #8a857c;
+
+  --radius-sm: 8px;
+  --radius: 12px;
+  --radius-lg: 16px;
+
+  --shadow-card: 0 1px 2px rgba(26, 24, 21, 0.04), 0 8px 24px -16px rgba(26, 24, 21, 0.18);
+  --shadow-pop: 0 18px 48px -24px rgba(26, 24, 21, 0.32), 0 2px 8px rgba(26, 24, 21, 0.06);
+  --elev-1: 0 1px 2px rgba(26, 24, 21, 0.05);
+  --elev-2: 0 2px 6px -2px rgba(26, 24, 21, 0.10), 0 1px 2px rgba(26, 24, 21, 0.05);
+  --elev-3: 0 10px 24px -18px rgba(26, 24, 21, 0.22), 0 2px 6px -2px rgba(26, 24, 21, 0.08);
+  --elev-4: 0 24px 56px -32px rgba(26, 24, 21, 0.30), 0 2px 8px rgba(26, 24, 21, 0.06);
+
+  --scroll-thumb: #ddd6cb;
+  --scroll-thumb-hover: #c4bbae;
+
+  --font-sans: 'PingFang SC', 'HarmonyOS Sans SC', 'Noto Sans SC', 'Source Han Sans SC',
+    'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+  --font-serif: 'Noto Serif SC', 'Songti SC', Georgia, serif;
+  --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+}
+
+/* ============================================================
+   纸质影棚 · 夜间：暖黑底，而不是纯黑；文字偏米白
+   ============================================================ */
+:root[data-theme='paper'][data-mode='dark'] {
+  color-scheme: dark;
+
+  --bg: #141210;
+  --surface: #1b1815;
+  --surface-2: #201c18;
+  --surface-3: #262119;
+  --surface-sunken: #171411;
+
+  --line: #2e2924;
+  --line-2: #262119;
+  --line-strong: #3b342c;
+
+  --fg: #f2eee7;
+  --fg-2: #d9d2c7;
+  --fg-3: #a79f93;
+  --fg-4: #8a8279;
+  --fg-5: #6c655c;
+
+  --solid: #efeee7;
+  --solid-hover: #ffffff;
+  --solid-fg: #17130f;
+  --accent-solid: #be123c;
+  --ok-solid: #0d6b64;
+  --danger-solid: #9b3b3b;
+  --info-solid: #3d5a8a;
+
+  --accent: #fb7185;
+  --accent-ink: #fda4af;
+  --accent-soft: #3a1d26;
+  --accent-line: #53252f;
+  --accent-ring: rgba(251, 113, 133, 0.30);
+  --selection-bg: #4a2129;
+
+  --ok: #7bd3a8;
+  --ok-2: #5ecfc0;
+  --ok-soft: #16302a;
+  --ok-line: #24473d;
+  --warn: #e8b44a;
+  --warn-2: #d9a63c;
+  --warn-soft: #33280f;
+  --warn-line: #4a3a16;
+  --danger: #f2887f;
+  --danger-2: #e4786e;
+  --danger-soft: #351b1b;
+  --danger-line: #4e2a28;
+  --info: #9db4d6;
+  --info-soft: #1c2530;
+  --info-line: #2b3a4b;
+
+  --grey-50: #1f1b17;
+  --grey-100: #262119;
+  --grey-200: #2e2924;
+  --grey-300: #3b342c;
+  --grey-400: #6c655c;
+  --grey-500: #8a8279;
+  --grey-600: #a79f93;
+  --grey-700: #c4bcb0;
+  --grey-800: #d9d2c7;
+  --grey-900: #f2eee7;
+  --grey-950: #fbf8f2;
+
+  --chart-1: #f2eee7;
+  --chart-2: #e8b44a;
+  --chart-3: #5ecfc0;
+  --chart-4: #fb7185;
+  --chart-5: #a79f93;
+  --chart-6: #6c655c;
+  --chart-grid: #2a2521;
+  --chart-axis: #8a8279;
+
+  /* 深色下阴影几乎不可见，层级主要靠面与描边，阴影只留一点点方向感 */
+  --shadow-card: 0 1px 0 color-mix(in srgb, var(--surface) 0.03, transparent) inset, 0 12px 28px -24px rgba(0, 0, 0, 0.9);
+  --shadow-pop: 0 24px 56px -24px rgba(0, 0, 0, 0.85), 0 0 0 1px color-mix(in srgb, var(--surface) 0.06, transparent);
+  --elev-1: 0 1px 0 color-mix(in srgb, var(--surface) 0.04, transparent) inset;
+  --elev-2: 0 1px 0 color-mix(in srgb, var(--surface) 0.05, transparent) inset, 0 8px 20px -18px rgba(0, 0, 0, 0.9);
+  --elev-3: 0 1px 0 color-mix(in srgb, var(--surface) 0.06, transparent) inset, 0 16px 32px -24px rgba(0, 0, 0, 0.9);
+  --elev-4: 0 0 0 1px color-mix(in srgb, var(--surface) 0.07, transparent), 0 28px 64px -28px rgba(0, 0, 0, 0.95);
+
+  --scroll-thumb: #3b342c;
+  --scroll-thumb-hover: #4d443a;
+}
+
+/* ============================================================
+   Azure 编辑蓝 · 浅色：白面 + 蓝灰发丝线，蓝色只做强调
+   ============================================================ */
+:root[data-theme='azure'][data-mode='light'] {
+  color-scheme: light;
+
+  --bg: #f7f9fc;
+  --surface: #ffffff;
+  --surface-2: #f4f7fc;
+  --surface-3: #e9eff8;
+  --surface-sunken: #f0f4fa;
+
+  --line: #e3e8f0;
+  --line-2: #edf1f7;
+  --line-strong: #c9d3e4;
+
+  --fg: #0b1220;
+  --fg-2: #33415c;
+  --fg-3: #56657e;
+  --fg-4: #6b7a90;
+  --fg-5: #9aa7bc;
+
+  --solid: #0b1220;
+  --solid-hover: #1b2742;
+  --solid-fg: #ffffff;
+  --accent-solid: #2563eb;
+  --ok-solid: #0f766e;
+  --danger-solid: #c2410c;
+  --info-solid: #1e3a8a;
+
+  --accent: #2563eb;
+  --accent-ink: #1d4fd1;
+  --accent-soft: #e8f0fe;
+  --accent-line: #cbdcfd;
+  --accent-ring: rgba(37, 99, 235, 0.20);
+  --selection-bg: #dbe7ff;
+
+  --ok: #0f766e;
+  --ok-2: #0e7490;
+  --ok-soft: #e7f5f2;
+  --ok-line: #c7e6e1;
+  --warn: #b45309;
+  --warn-2: #a16207;
+  --warn-soft: #fcf3e4;
+  --warn-line: #efd9b4;
+  --danger: #d92d3c;
+  --danger-2: #b42532;
+  --danger-soft: #fdeef0;
+  --danger-line: #f7d2d6;
+  --info: #245b9e;
+  --info-soft: #eaf1fb;
+  --info-line: #d3e1f6;
+
+  --grey-50: #f7f9fc;
+  --grey-100: #eef2f9;
+  --grey-200: #e3e8f0;
+  --grey-300: #c9d3e4;
+  --grey-400: #9aa7bc;
+  --grey-500: #6b7a90;
+  --grey-600: #56657e;
+  --grey-700: #33415c;
+  --grey-800: #1b2742;
+  --grey-900: #0b1220;
+  --grey-950: #060b14;
+
+  --chart-1: #0b1220;
+  --chart-2: #2563eb;
+  --chart-3: #0e7490;
+  --chart-4: #b45309;
+  --chart-5: #6b7a90;
+  --chart-6: #c9d3e4;
+  --chart-grid: #edf1f7;
+  --chart-axis: #6b7a90;
+
+  --radius-sm: 8px;
+  --radius: 12px;
+  --radius-lg: 16px;
+
+  /* 层叠维度：四级阴影，悬停时卡片可以上浮一档 */
+  --elev-1: 0 1px 3px rgba(11, 18, 32, 0.06);
+  --elev-2: 0 4px 6px rgba(11, 18, 32, 0.07), 0 1px 2px rgba(11, 18, 32, 0.05);
+  --elev-3: 0 10px 20px rgba(11, 18, 32, 0.08), 0 2px 6px rgba(11, 18, 32, 0.05);
+  --elev-4: 0 20px 40px rgba(11, 18, 32, 0.12), 0 4px 10px rgba(11, 18, 32, 0.06);
+  --shadow-card: var(--elev-1);
+  --shadow-pop: var(--elev-4);
+
+  --scroll-thumb: #c9d3e4;
+  --scroll-thumb-hover: #a9b7cb;
+}
+
+/* ============================================================
+   Azure 编辑蓝 · 夜间：深海军蓝面 + 提亮的蓝与状态色
+   ============================================================ */
+:root[data-theme='azure'][data-mode='dark'] {
+  color-scheme: dark;
+
+  --bg: #0a0f1a;
+  --surface: #111827;
+  --surface-2: #161f2e;
+  --surface-3: #1b2740;
+  --surface-sunken: #0d131f;
+
+  --line: #22304a;
+  --line-2: #1b2740;
+  --line-strong: #35486a;
+
+  --fg: #e8edf6;
+  --fg-2: #a9b7cb;
+  --fg-3: #8b9ab0;
+  --fg-4: #74839a;
+  --fg-5: #5a687d;
+
+  --solid: #e8edf6;
+  --solid-hover: #ffffff;
+  --solid-fg: #0a0f1a;
+  --accent-solid: #2f6ae0;
+  --ok-solid: #0d6b64;
+  --danger-solid: #a33a5a;
+  --info-solid: #1d4ed8;
+
+  --accent: #5b8def;
+  --accent-ink: #93b4ff;
+  --accent-soft: #16233a;
+  --accent-line: #25395c;
+  --accent-ring: rgba(91, 141, 239, 0.32);
+  --selection-bg: #1e3358;
+
+  --ok: #34d399;
+  --ok-2: #2dd4bf;
+  --ok-soft: #122b28;
+  --ok-line: #1d4340;
+  --warn: #f0b429;
+  --warn-2: #d9a63c;
+  --warn-soft: #2b2110;
+  --warn-line: #473619;
+  --danger: #f87171;
+  --danger-2: #ef6464;
+  --danger-soft: #2f1a1d;
+  --danger-line: #4a272b;
+  --info: #8db4ee;
+  --info-soft: #16233a;
+  --info-line: #25395c;
+
+  --grey-50: #141c2b;
+  --grey-100: #1b2740;
+  --grey-200: #22304a;
+  --grey-300: #35486a;
+  --grey-400: #5a687d;
+  --grey-500: #74839a;
+  --grey-600: #8b9ab0;
+  --grey-700: #a9b7cb;
+  --grey-800: #c4cfe0;
+  --grey-900: #e8edf6;
+  --grey-950: #f5f9ff;
+
+  --chart-1: #e8edf6;
+  --chart-2: #5b8def;
+  --chart-3: #2dd4bf;
+  --chart-4: #f0b429;
+  --chart-5: #74839a;
+  --chart-6: #35486a;
+  --chart-grid: #1b2740;
+  --chart-axis: #74839a;
+
+  --shadow-card: 0 1px 0 color-mix(in srgb, var(--surface) 0.03, transparent) inset, 0 16px 32px -28px rgba(0, 0, 0, 0.95);
+  --shadow-pop: 0 0 0 1px color-mix(in srgb, var(--surface) 0.07, transparent), 0 28px 64px -28px rgba(0, 0, 0, 0.95);
+  --elev-1: 0 1px 0 color-mix(in srgb, var(--surface) 0.04, transparent) inset;
+  --elev-2: 0 1px 0 color-mix(in srgb, var(--surface) 0.05, transparent) inset, 0 8px 20px -18px rgba(0, 0, 0, 0.9);
+  --elev-3: 0 1px 0 color-mix(in srgb, var(--surface) 0.06, transparent) inset, 0 18px 36px -26px rgba(0, 0, 0, 0.95);
+  --elev-4: 0 0 0 1px color-mix(in srgb, var(--surface) 0.08, transparent), 0 30px 68px -30px rgba(0, 0, 0, 0.98);
+
+  --scroll-thumb: #22304a;
+  --scroll-thumb-hover: #35486a;
+}

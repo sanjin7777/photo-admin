@@ -210,19 +210,19 @@ const payDist = computed(() => {
   const cnt: Record<PaymentStatus, number> = { PAID: 0, NOT_REQUIRED: 0, UNPAID: 0, REFUNDED: 0 };
   for (const r of regsInRange.value) cnt[r.paymentStatus] += 1;
   return [
-    { label: '已收款', value: cnt.PAID, color: '#34d399' },
-    { label: '积分抵扣', value: cnt.NOT_REQUIRED, color: '#22d3ee' },
-    { label: '待收款', value: cnt.UNPAID, color: '#f5a524' },
-    { label: '已退款', value: cnt.REFUNDED, color: '#f43f7a' },
+    { label: '已收款', value: cnt.PAID, color: '#15803D' },
+    { label: '积分抵扣', value: cnt.NOT_REQUIRED, color: '#0F766E' },
+    { label: '待收款', value: cnt.UNPAID, color: '#A16207' },
+    { label: '已退款', value: cnt.REFUNDED, color: '#E11D48' },
   ];
 });
 const levelDist = computed(() => {
   const cnt = { NONE: 0, VIP: 0, SVIP: 0 };
   for (const u of users.value) cnt[u.level] += 1;
   return [
-    { label: 'SVIP', value: cnt.SVIP, color: '#f7c948' },
-    { label: 'VIP', value: cnt.VIP, color: '#f43f7a' },
-    { label: '普通用户', value: cnt.NONE, color: '#8b93a7' },
+    { label: 'SVIP', value: cnt.SVIP, color: '#B45309' },
+    { label: 'VIP', value: cnt.VIP, color: '#E11D48' },
+    { label: '普通用户', value: cnt.NONE, color: '#8A857C' },
   ];
 });
 const memberCount = computed(() => levelDist.value[0].value + levelDist.value[1].value);
@@ -273,32 +273,32 @@ const cards = computed<Kpi[]>(() => ([
   {
     key: 'revenue', label: '实收金额', display: `${dRevenue.value.toLocaleString('zh-CN')} 积分`,
     sub: `其中积分抵扣 ${fmtYuan(pointsPaid.value)}`, delta: revenueDelta.value,
-    accent: '#f5a524', to: '/registrations', cap: 'admin:registration:write', spark: trend.value.map((b) => b.revenue),
+    accent: '#A16207', to: '/registrations', cap: 'admin:registration:write', spark: trend.value.map((b) => b.revenue),
   },
   {
     key: 'regs', label: '报名名额', display: String(dActive.value),
     sub: `期内取消 ${cancelledCount.value} 条`, delta: regsDelta.value,
-    accent: '#22d3ee', to: '/registrations', cap: 'admin:registration:write', spark: trend.value.map((b) => b.count),
+    accent: '#0F766E', to: '/registrations', cap: 'admin:registration:write', spark: trend.value.map((b) => b.count),
   },
   {
     key: 'occ', label: '上座率', display: `${dOcc.value}%`,
     sub: `${fullSessions.value} 个时段已满`, delta: null,
-    accent: '#34d399', to: '/events', cap: 'admin:event:write',
+    accent: '#15803D', to: '/events', cap: 'admin:event:write',
   },
   {
     key: 'unpaid', label: '待收款', display: String(dUnpaid.value),
     sub: `合计 ${fmtYuan(unpaidAmount.value)} 积分`, delta: null,
-    accent: '#f5a524', to: '/registrations?pay=UNPAID', cap: 'admin:registration:write', warn: true,
+    accent: '#A16207', to: '/registrations?pay=UNPAID', cap: 'admin:registration:write', warn: true,
   },
   {
     key: 'pending', label: '待审核退款', display: String(dPending.value),
     sub: `合计 ${fmtYuan(pendingAmount.value)} 积分`, delta: null,
-    accent: '#f43f7a', to: '/finance?tab=refunds', cap: 'admin:refund:review', warn: true,
+    accent: '#E11D48', to: '/finance?tab=refunds', cap: 'admin:refund:review', warn: true,
   },
   {
     key: 'members', label: '会员', display: String(dMembers.value),
     sub: `VIP ${levelDist.value[1].value} · SVIP ${levelDist.value[0].value} · 期内新增 ${newUsers.value}`, delta: null,
-    accent: '#f7c948', to: '/members', cap: 'admin:membership:grant',
+    accent: '#B45309', to: '/members', cap: 'admin:membership:grant',
   },
 ] as Kpi[]).filter((c) => session.can(c.cap)));
 
@@ -337,14 +337,14 @@ function relTime(isoTime: string): string {
 
 const REG_DOT: Record<string, string> = {
   // WAITLISTED / OFFERED 为候补时代的历史状态配色，保留以便旧数据在图例上仍可区分
-  CONFIRMED: '#34d399', CHECKED_IN: '#22d3ee', CANCELLED: '#8b93a7', WAITLISTED: '#f5a524', OFFERED: '#a78bfa',
+  CONFIRMED: '#15803D', CHECKED_IN: '#0F766E', CANCELLED: '#8A857C', WAITLISTED: '#A16207', OFFERED: '#6D28D9',
 };
 const REFUND_META: Record<string, { label: string; cls: string }> = {
-  REQUESTED: { label: '待审核', cls: 'text-[#f5a524] border-[#f5a524]/40 bg-[#f5a524]/10' },
-  REFUNDED: { label: '已退款', cls: 'text-[#34d399] border-[#34d399]/40 bg-[#34d399]/10' },
-  REJECTED: { label: '已驳回', cls: 'text-[#f43f7a] border-[#f43f7a]/40 bg-[#f43f7a]/10' },
-  APPROVED: { label: '退款中', cls: 'text-[#22d3ee] border-[#22d3ee]/40 bg-[#22d3ee]/10' },
-  REFUNDING: { label: '退款中', cls: 'text-[#22d3ee] border-[#22d3ee]/40 bg-[#22d3ee]/10' },
+  REQUESTED: { label: '待审核', cls: 'text-[var(--warn-2)] border-[var(--warn-2)]/40 bg-[var(--warn-2)]/10' },
+  REFUNDED: { label: '已退款', cls: 'text-[var(--ok)] border-[var(--ok)]/40 bg-[var(--ok)]/10' },
+  REJECTED: { label: '已驳回', cls: 'text-[var(--accent)] border-[var(--accent)]/40 bg-[var(--accent)]/10' },
+  APPROVED: { label: '退款中', cls: 'text-[var(--ok-2)] border-[var(--ok-2)]/40 bg-[var(--ok-2)]/10' },
+  REFUNDING: { label: '退款中', cls: 'text-[var(--ok-2)] border-[var(--ok-2)]/40 bg-[var(--ok-2)]/10' },
 };
 
 /* ---------------- 快照导出 ---------------- */
@@ -388,31 +388,31 @@ function exportSnapshot(): void {
 
     <div class="relative">
       <!-- 指挥台头部 -->
-      <header class="ck-panel mb-3 flex flex-wrap items-center gap-x-5 gap-y-3 px-4 py-3">
-        <div class="flex items-center gap-3">
-          <svg viewBox="0 0 40 40" class="h-9 w-9 ck-aperture" aria-hidden="true">
-            <circle cx="20" cy="20" r="17" fill="none" stroke="#f5a524" stroke-width="1.5" opacity="0.9" />
-            <g v-for="i in 6" :key="i" :transform="`rotate(${i * 60} 20 20)`">
-              <line x1="20" y1="4" x2="27.5" y2="18" stroke="#22d3ee" stroke-width="1.5" opacity="0.85" />
-            </g>
-            <circle cx="20" cy="20" r="5" fill="none" stroke="#f43f7a" stroke-width="1.5" />
-          </svg>
-          <div>
-            <h1 class="text-lg font-semibold tracking-wide text-slate-100">数据驾驶舱</h1>
-            <p class="text-[11px] tracking-[0.25em] text-[#8b93a7]">CAT'S PAW · DATA COCKPIT</p>
+      <header class="mb-4 flex flex-wrap items-end justify-between gap-x-5 gap-y-3">
+        <div>
+          <p class="kicker">运营 · 数据驾驶舱</p>
+          <div class="mt-1.5 flex items-center gap-2.5">
+            <svg viewBox="0 0 40 40" class="h-7 w-7 shrink-0 ck-aperture" aria-hidden="true">
+              <circle cx="20" cy="20" r="17" fill="none" stroke="var(--warn-2)" stroke-width="1.5" opacity="0.9" />
+              <g v-for="i in 6" :key="i" :transform="`rotate(${i * 60} 20 20)`">
+                <line x1="20" y1="4" x2="27.5" y2="18" stroke="var(--ok-2)" stroke-width="1.5" opacity="0.85" />
+              </g>
+              <circle cx="20" cy="20" r="5" fill="none" stroke="var(--accent)" stroke-width="1.5" />
+            </svg>
+            <h1 class="font-serif text-[26px] leading-none text-ink">数据驾驶舱</h1>
           </div>
         </div>
 
-        <div class="hidden items-center gap-2 md:flex">
-          <span class="relative flex h-2 w-2">
-            <span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#34d399] opacity-60" />
-            <span class="relative inline-flex h-2 w-2 rounded-full bg-[#34d399]" />
+        <div class="flex items-center gap-2">
+          <span class="relative flex h-1.5 w-1.5">
+            <span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--ok)] opacity-50" />
+            <span class="relative inline-flex h-1.5 w-1.5 rounded-full bg-[var(--ok)]" />
           </span>
-          <div class="font-mono text-sm text-slate-200">{{ clockText }}</div>
-          <div class="text-xs text-[#8b93a7]">{{ dateText }} · 更新于 {{ updatedText }}</div>
+          <div class="font-mono text-[12px] text-ink-2">{{ clockText }}</div>
+          <div class="text-[11.5px] text-[var(--fg-4)]">{{ dateText }} · 更新于 {{ updatedText }}</div>
         </div>
 
-        <div class="ml-auto flex flex-wrap items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
           <div class="ck-seg" role="group" aria-label="统计时间范围">
             <button v-for="r in ranges" :key="r.days" type="button"
               :class="rangeDays === r.days ? 'ck-seg-on' : ''"
@@ -438,7 +438,7 @@ function exportSnapshot(): void {
 
       <!-- 加载骨架 -->
       <div v-if="loading" class="grid gap-3">
-        <div class="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+        <div class="grid grid-cols-2 gap-3 md:grid-cols-3">
           <div v-for="i in 6" :key="i" class="ck-panel ck-shimmer h-28" />
         </div>
         <div class="grid gap-3 xl:grid-cols-3">
@@ -449,20 +449,20 @@ function exportSnapshot(): void {
 
       <template v-else>
         <!-- KPI -->
-        <div class="mb-3 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+        <div class="mb-3 grid grid-cols-2 gap-3 md:grid-cols-3">
           <RouterLink v-for="(c, i) in cards" :key="c.key" :to="c.to"
             class="ck-panel ck-kpi group px-4 py-3"
             :style="{ '--accent': c.accent, animationDelay: `${i * 60}ms` }">
             <div class="flex items-center justify-between">
-              <span class="text-xs tracking-wider text-[#8b93a7]">{{ c.label }}</span>
+              <span class="kicker">{{ c.label }}</span>
               <span v-if="c.delta != null" class="font-mono text-[11px]"
-                :class="c.delta >= 0 ? 'text-[#34d399]' : 'text-[#f43f7a]'">
+                :class="c.delta >= 0 ? 'text-[var(--ok)]' : 'text-[var(--accent)]'">
                 {{ c.delta >= 0 ? '▲' : '▼' }} {{ Math.abs(c.delta) }}%
               </span>
               <span v-else-if="c.warn" class="h-1.5 w-1.5 rounded-full" :style="{ background: c.accent }" />
             </div>
-            <p class="mt-1.5 font-mono text-2xl font-semibold leading-none text-slate-100 transition group-hover:text-white">{{ c.display }}</p>
-            <p class="mt-1.5 truncate text-[11px] text-[#8b93a7]">{{ c.sub }}</p>
+            <p class="mt-2 font-serif text-[28px] leading-none text-ink">{{ c.display }}</p>
+            <p class="mt-1.5 truncate text-[11px] text-[var(--fg-4)]">{{ c.sub }}</p>
             <svg v-if="c.spark" viewBox="0 0 100 28" preserveAspectRatio="none" class="mt-1 h-6 w-full opacity-70">
               <polyline :points="sparkPts(c.spark)" fill="none" :stroke="c.accent" stroke-width="1.5" vector-effect="non-scaling-stroke" />
             </svg>
@@ -486,16 +486,16 @@ function exportSnapshot(): void {
             <CkChart v-if="canEvents" :option="gaugeOption" height="210px" />
             <div class="mt-1 grid grid-cols-3 gap-2 text-center">
               <div class="ck-mini">
-                <p class="font-mono text-base text-slate-100">{{ publishedEvents.length }}</p>
-                <p class="text-[11px] text-[#8b93a7]">在架场次</p>
+                <p class="font-serif text-[18px] leading-none text-ink">{{ publishedEvents.length }}</p>
+                <p class="text-[11px] text-[var(--fg-4)]">在架场次</p>
               </div>
               <div class="ck-mini">
-                <p class="font-mono text-base text-[#f43f7a]">{{ fullSessions }}</p>
-                <p class="text-[11px] text-[#8b93a7]">已满时段</p>
+                <p class="font-mono text-base text-[var(--accent)]">{{ fullSessions }}</p>
+                <p class="text-[11px] text-[var(--fg-4)]">已满时段</p>
               </div>
               <div class="ck-mini">
-                <p class="font-mono text-base text-[#22d3ee]">{{ activeRegs.length }}</p>
-                <p class="text-[11px] text-[#8b93a7]">活跃名额</p>
+                <p class="font-mono text-base text-[var(--ok-2)]">{{ activeRegs.length }}</p>
+                <p class="text-[11px] text-[var(--fg-4)]">活跃名额</p>
               </div>
             </div>
           </div>
@@ -520,7 +520,7 @@ function exportSnapshot(): void {
               <RouterLink to="/members" class="ck-link">用户管理 →</RouterLink>
             </div>
             <CkChart :option="levelOption" height="230px" />
-            <p class="mt-1 text-[11px] text-[#8b93a7]">会员累计赠送 <span class="font-mono text-[#f7c948]">{{ fmtYuan(bonusGrantedTotal) }}</span></p>
+            <p class="mt-1 text-[11px] text-[var(--fg-4)]">会员累计赠送 <span class="font-mono text-[var(--warn)]">{{ fmtYuan(bonusGrantedTotal) }}</span></p>
           </div>
         </div>
 
@@ -540,16 +540,16 @@ function exportSnapshot(): void {
             </div>
             <div class="mb-2 flex items-end justify-between">
               <div>
-                <p class="font-mono text-3xl font-semibold text-[#34d399]">{{ couponStats.rate }}<span class="text-base">%</span></p>
-                <p class="text-[11px] text-[#8b93a7]">核销率（已使用 / 有效发放）</p>
+                <p class="font-mono text-3xl font-semibold text-[var(--ok)]">{{ couponStats.rate }}<span class="text-base">%</span></p>
+                <p class="text-[11px] text-[var(--fg-4)]">核销率（已使用 / 有效发放）</p>
               </div>
               <div class="text-right">
-                <p class="font-mono text-lg text-[#f5a524]">{{ fmtYuan(discountTotal) }}</p>
-                <p class="text-[11px] text-[#8b93a7]">期内累计优惠</p>
+                <p class="font-mono text-lg text-[var(--warn-2)]">{{ fmtYuan(discountTotal) }}</p>
+                <p class="text-[11px] text-[var(--fg-4)]">期内累计优惠</p>
               </div>
             </div>
             <CkChart :option="couponOption" height="96px" />
-            <p class="mt-1 text-[11px] text-[#8b93a7]">期内发放 {{ couponStats.total }} 张 · 已使用 {{ couponStats.USED }} 张</p>
+            <p class="mt-1 text-[11px] text-[var(--fg-4)]">期内发放 {{ couponStats.total }} 张 · 已使用 {{ couponStats.USED }} 张</p>
           </div>
         </div>
 
@@ -562,34 +562,34 @@ function exportSnapshot(): void {
             </div>
             <div class="mb-3 grid grid-cols-2 gap-2 md:grid-cols-4">
               <div class="ck-mini">
-                <p class="font-mono text-lg text-[#f5a524]">{{ pendingRefunds.length }}</p>
-                <p class="text-[11px] text-[#8b93a7]">待审核 · {{ fmtYuan(pendingAmount) }}</p>
+                <p class="font-mono text-lg text-[var(--warn-2)]">{{ pendingRefunds.length }}</p>
+                <p class="text-[11px] text-[var(--fg-4)]">待审核 · {{ fmtYuan(pendingAmount) }}</p>
               </div>
               <div class="ck-mini">
-                <p class="font-mono text-lg text-[#34d399]">{{ fmtYuan(refundedAmount) }}</p>
-                <p class="text-[11px] text-[#8b93a7]">期内已退款</p>
+                <p class="font-mono text-lg text-[var(--ok)]">{{ fmtYuan(refundedAmount) }}</p>
+                <p class="text-[11px] text-[var(--fg-4)]">期内已退款</p>
               </div>
               <div class="ck-mini">
-                <p class="font-mono text-lg text-[#f43f7a]">{{ rejectedCount }}</p>
-                <p class="text-[11px] text-[#8b93a7]">已驳回</p>
+                <p class="font-mono text-lg text-[var(--accent)]">{{ rejectedCount }}</p>
+                <p class="text-[11px] text-[var(--fg-4)]">已驳回</p>
               </div>
               <div class="ck-mini">
-                <p class="font-mono text-lg text-[#22d3ee]">{{ refundRate }}%</p>
-                <p class="text-[11px] text-[#8b93a7]">退款率（金额口径）</p>
+                <p class="font-mono text-lg text-[var(--ok-2)]">{{ refundRate }}%</p>
+                <p class="text-[11px] text-[var(--fg-4)]">退款率（金额口径）</p>
               </div>
             </div>
             <ul v-if="recentRefunds.length" class="space-y-1.5">
               <li v-for="r in recentRefunds" :key="r.id"
-                class="flex items-center gap-3 rounded-lg border border-[#1e2a45] bg-[#0d1428]/60 px-3 py-2 text-xs transition hover:border-[#2a3550]">
-                <span class="font-mono text-slate-200">{{ personLabel(r.requesterNickname, r.requesterWechatId, r.requestedBy, { withWechat: false }) }}</span>
-                <span class="truncate text-[#8b93a7]">{{ r.eventTitle ?? '未知场次' }} · {{ r.sessionLabel ?? '—' }}</span>
-                <span class="ml-auto shrink-0 font-mono text-slate-200">{{ fmtYuan(r.amountCent) }}</span>
+                class="flex items-center gap-3 rounded-lg border border-[var(--line)] bg-[var(--surface)]/60 px-3 py-2 text-xs transition hover:border-[var(--line-strong)]">
+                <span class="text-[12.5px] text-ink-2">{{ personLabel(r.requesterNickname, r.requesterWechatId, r.requestedBy, { withWechat: false }) }}</span>
+                <span class="truncate text-[var(--fg-4)]">{{ r.eventTitle ?? '未知场次' }} · {{ r.sessionLabel ?? '—' }}</span>
+                <span class="ml-auto shrink-0 font-mono text-[12px] text-[var(--warn-2)]">{{ fmtYuan(r.amountCent) }}</span>
                 <span class="shrink-0 rounded-full border px-2 py-0.5 text-[11px]" :class="REFUND_META[r.status]?.cls ?? ''">
                   {{ REFUND_META[r.status]?.label ?? r.status }}
                 </span>
               </li>
             </ul>
-            <p v-else class="py-6 text-center text-xs text-[#8b93a7]">该时间范围内没有退款单</p>
+            <p v-else class="py-6 text-center text-xs text-[var(--fg-4)]">该时间范围内没有退款单</p>
           </div>
 
           <div v-if="canRegs" class="ck-panel ck-rise p-4" style="animation-delay: 360ms">
@@ -600,24 +600,24 @@ function exportSnapshot(): void {
             <ul v-if="feed.length" class="space-y-1.5">
               <li v-for="r in feed" :key="r.id">
                 <RouterLink :to="{ path: '/registrations', query: { eventId: r.eventId, title: r.eventTitle ?? undefined } }"
-                  class="flex items-start gap-2.5 rounded-lg px-2 py-1.5 transition hover:bg-white/5">
-                  <span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full" :style="{ background: REG_DOT[r.status] ?? '#8b93a7' }" />
+                  class="flex items-start gap-2.5 rounded-lg px-2 py-1.5 transition hover:bg-[var(--surface-2)]">
+                  <span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full" :style="{ background: REG_DOT[r.status] ?? '#8A857C' }" />
                   <div class="min-w-0 flex-1">
-                    <p class="truncate text-xs text-slate-200">
-                      <span class="font-mono">{{ personLabel(r.userNickname, r.userWechatId, r.userId, { withWechat: false }) }}</span>
-                      <span class="text-[#8b93a7]"> 报名了 </span>{{ r.eventTitle ?? '未知场次' }}
+                    <p class="truncate text-[12.5px] text-ink-2">
+                      <span class="text-ink">{{ personLabel(r.userNickname, r.userWechatId, r.userId, { withWechat: false }) }}</span>
+                      <span class="text-[var(--fg-5)]"> 报名了 </span>{{ r.eventTitle ?? '未知场次' }}
                     </p>
-                    <p class="text-[11px] text-[#8b93a7]">{{ r.sessionLabel ?? '—' }} · {{ relTime(r.createdAt) }}</p>
+                    <p class="text-[11px] text-slate-400">{{ r.sessionLabel ?? '—' }} · {{ relTime(r.createdAt) }}</p>
                   </div>
-                  <span class="shrink-0 font-mono text-xs text-[#f5a524]">{{ fmtYuan(r.feeCent) }}</span>
+                  <span class="shrink-0 font-mono text-xs text-[var(--warn-2)]">{{ fmtYuan(r.feeCent) }}</span>
                 </RouterLink>
               </li>
             </ul>
-            <p v-else class="py-6 text-center text-xs text-[#8b93a7]">该时间范围内没有报名</p>
+            <p v-else class="py-6 text-center text-xs text-[var(--fg-4)]">该时间范围内没有报名</p>
           </div>
         </div>
 
-        <p class="pb-2 text-[11px] leading-relaxed text-[#5d6577]">
+        <p class="pb-2 text-[11px] leading-relaxed text-[var(--fg-3)]">
           口径说明：实收 = 已确认且「已收款 / 积分抵扣」的报名实付金额；活跃名额含已确认与已签到；上座率与满员率为当前容量快照；
           退款率 = 已退金额 ÷（实收 + 已退）；环比为上一等长周期对比。数据{{ autoRefresh ? '每 60 秒自动刷新' : '手动刷新' }}，仅本人可见的经营数据，不会展示给前台用户。
         </p>
@@ -630,11 +630,11 @@ function exportSnapshot(): void {
 /* 驾驶舱激活时，把页面滚动条也换成仪表配色 */
 html:has(.cockpit-root) {
   scrollbar-width: thin;
-  scrollbar-color: #2a3550 #0a0f1e;
+  scrollbar-color: var(--line-strong) var(--bg);
 }
 html:has(.cockpit-root)::-webkit-scrollbar { width: 10px; height: 10px; }
-html:has(.cockpit-root)::-webkit-scrollbar-track { background: #0a0f1e; }
-html:has(.cockpit-root)::-webkit-scrollbar-thumb { background: #2a3550; border-radius: 6px; border: 2px solid #0a0f1e; }
-html:has(.cockpit-root)::-webkit-scrollbar-thumb:hover { background: #f5a524; }
+html:has(.cockpit-root)::-webkit-scrollbar-track { background: var(--bg); }
+html:has(.cockpit-root)::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 6px; border: 2px solid var(--bg); }
+html:has(.cockpit-root)::-webkit-scrollbar-thumb:hover { background: var(--warn); }
 </style>
 <style src="./cockpit.css" scoped></style>

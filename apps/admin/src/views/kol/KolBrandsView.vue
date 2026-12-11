@@ -173,7 +173,7 @@ onMounted(load);
 <template>
   <section class="space-y-3">
     <header class="flex flex-wrap items-center gap-2">
-      <h1 class="text-lg font-semibold text-slate-900">品牌管理</h1>
+      <h1 class="page-title">品牌管理</h1>
       <p class="text-xs text-slate-500">品牌是商单的来源方；「商单数 / 成交额」按商单现算，不单独存</p>
       <div class="ml-auto flex flex-wrap items-center gap-2">
         <el-input v-model="keyword" placeholder="品牌名 / 对接人" clearable style="width: 200px"
