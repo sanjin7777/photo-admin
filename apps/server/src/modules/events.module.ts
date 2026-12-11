@@ -43,6 +43,30 @@ import { sendOk } from '../utils/response';
 
 const sqlTime = (iso: string): string => toSqlDateTime(new Date(iso));
 const isoTime = (sql: string): string => fromSqlDateTime(sql).toISOString();
+
+/**
+ * 已截止 / 已结束属于「存档」：只对登录用户开放。
+ *
+ * 前台列表里的「登记已截止」分组原本对游客也可见，导致未登录用户能看到
+ * 点不进去的死卡片，而且和历史活动（只对登录用户）口径不一致。
+ * 这里在服务端统一：游客的公开列表直接排除这类场次，详情按不存在处理。
+ */
+const CLOSED_EVENT_STATUSES = ['REGISTRATION_CLOSED', 'ONGOING', 'FINISHED', 'CANCELLED'] as const;
+
+function closedEventClause(now: string): { sql: string; params: string[] } {
+  const placeholders = CLOSED_EVENT_STATUSES.map(() => '?').join(', ');
+  return {
+    sql: `status NOT IN (${placeholders}) AND registration_close_at > ?`,
+    params: [...CLOSED_EVENT_STATUSES, now],
+  };
+}
+
+/** 单行判定：状态已是存档态，或报名时间已过 */
+function isClosedEvent(row: { status: string; registration_close_at?: string | null }): boolean {
+  if ((CLOSED_EVENT_STATUSES as readonly string[]).includes(row.status)) return true;
+  if (!row.registration_close_at) return false;
+  return fromSqlDateTime(row.registration_close_at).getTime() <= Date.now();
+}
 const currentLevel = () => getIdentity()?.level ?? 'NONE';
 const hasBalance = () => currentLevel() === 'VIP' || currentLevel() === 'SVIP';
 /** 点3：身高/三围等敏感身体数据仅 VIP/SVIP 可见；公开端按当前等级判定，后台恒 true */
@@ -862,8 +886,12 @@ export function mountEvents(app: Express): void {
     const orderBy = scope === 'past'
       ? 'start_at DESC'
       : `CASE WHEN status = 'REGISTRATION_OPEN' AND registration_close_at > ? THEN 0 ELSE 1 END ASC, start_at ASC`;
-    const where = `deleted_at IS NULL AND status <> 'DRAFT' AND ${clause} AND ${timeClause}`;
-    const whereParams = [...params, now];
+    // 游客只看还能报名的场次：已截止的留给登录用户（与历史活动同一口径）
+    const closed = closedEventClause(now);
+    const where = identity
+      ? `deleted_at IS NULL AND status <> 'DRAFT' AND ${clause} AND ${timeClause}`
+      : `deleted_at IS NULL AND status <> 'DRAFT' AND ${clause} AND (${closed.sql}) AND ${timeClause}`;
+    const whereParams = identity ? [...params, now] : [...params, ...closed.params, now];
     const orderParams = scope === 'past' ? [] : [now];
 
     const [rows] = await pool.execute<EventRow[]>(
@@ -881,6 +909,8 @@ export function mountEvents(app: Express): void {
     const row = await loadEvent(req.params.id);
     // 草稿只有后台可见：前台按不存在处理，避免提前暴露未发布的排期
     if (row.status === 'DRAFT') throw new AppError(BIZ_CODES.RESOURCE_NOT_FOUND);
+    // 已截止/已结束只对登录用户开放：游客按不存在处理，不暴露「这里有个场次」
+    if (!getIdentity() && isClosedEvent(row)) throw new AppError(BIZ_CODES.RESOURCE_NOT_FOUND);
     if (!satisfiesVisibility(currentLevel(), row.visibility)) throw new AppError(BIZ_CODES.LEVEL_INSUFFICIENT);
     const sessions = await loadSessions(String(row.id));
     const identity = getIdentity();
@@ -1026,6 +1056,8 @@ export function mountEvents(app: Express): void {
   pub.get('/:id', asyncHandler(async (req, res) => {
     const row = await loadEvent(req.params.id);
     if (row.status === 'DRAFT') throw new AppError(BIZ_CODES.RESOURCE_NOT_FOUND);
+    // 已截止/已结束只对登录用户开放（游客按不存在处理）
+    if (!getIdentity() && isClosedEvent(row)) throw new AppError(BIZ_CODES.RESOURCE_NOT_FOUND);
     if (!satisfiesVisibility(currentLevel(), row.visibility)) throw new AppError(BIZ_CODES.LEVEL_INSUFFICIENT);
     sendOk(res, await withRelations(row, memberBody()));
   }));
@@ -1043,10 +1075,13 @@ export function mountEvents(app: Express): void {
   }));
   models.get('/:id/events', asyncHandler(async (req, res) => {
     const { clause, params } = visibilityFilter(currentLevel());
+    // 模特主页的场次入口同样只给游客看「还能报名」的，已截止的留给登录用户
+    const guest = getIdentity() === null;
+    const closed = closedEventClause(toSqlDateTime());
     const [rows] = await pool.execute<EventRow[]>(
-      `SELECT * FROM events WHERE deleted_at IS NULL AND status <> 'DRAFT' AND model_id = ? AND ${clause}
+      `SELECT * FROM events WHERE deleted_at IS NULL AND status <> 'DRAFT' AND model_id = ? AND ${clause}${guest ? ` AND (${closed.sql})` : ''}
         ORDER BY start_at ASC`,
-      [req.params.id, ...params],
+      guest ? [req.params.id, ...params, ...closed.params] : [req.params.id, ...params],
     );
     sendOk(res, paginatedOf(await Promise.all(rows.map((r) => withRelations(r, memberBody()))), rows.length, 1, 20));
   }));
